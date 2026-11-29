@@ -431,7 +431,7 @@ export function addExpected204(source) {
 // 改排到「私有网络直连」之后、国内直连之前：国内厂商的广告域名仍不会先被 geolocation-cn 直连
 const RULES_START = "  newConfig['rules'] = [\n    ...priorityRules,\n    ...prefixRules,\n";
 const AD_BLOCK_AFTER_PRIVATE = `  // 广告规则排在「私有网络直连」之后、国内直连之前
-  const afterPrivate = prefixRules.indexOf('RULE-SET,private,直连') + 1;
+  const afterPrivate = prefixRules.indexOf('RULE-SET,private_ip,DIRECT,no-resolve') + 1;
   newConfig['rules'] = [
     ...prefixRules.slice(0, afterPrivate),
     ...priorityRules,
@@ -439,7 +439,7 @@ const AD_BLOCK_AFTER_PRIVATE = `  // 广告规则排在「私有网络直连」�
 `;
 
 export function adBlockAfterPrivate(source) {
-  replaceOnce(source, "  // 私有网络直连\n  'RULE-SET,private,直连',\n", '', '私有网络直连规则');
+  replaceOnce(source, "  // 私有网络直连\n  'RULE-SET,private,DIRECT',\n  'RULE-SET,private_ip,DIRECT,no-resolve',\n", '', '私有网络直连规则');
   return replaceOnce(source, RULES_START, AD_BLOCK_AFTER_PRIVATE, '规则组装代码');
 }
 

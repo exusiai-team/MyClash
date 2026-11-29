@@ -556,7 +556,8 @@ for (const file of ['script.js', 'script-full.js']) {
   test(`覆写脚本 public/${file}：广告规则排在国内直连前面，分流规则里不重复`, () => {
     const { rules } = runScript(file);
     const ad = rules.indexOf('RULE-SET,sukka-reject,AdBlock');
-    assert.ok(ad > rules.indexOf('RULE-SET,private,直连'));
+    const privateIp = rules.indexOf('RULE-SET,private_ip,DIRECT,no-resolve');
+    assert.ok(privateIp !== -1 && ad > privateIp);
     assert.ok(ad < rules.indexOf('RULE-SET,geolocation-cn,直连'));
     assert.equal(rules.indexOf('RULE-SET,sukka-reject-classical,AdBlock,no-resolve'), ad + 1);
     assert.equal(rules.filter((r) => r.split(',')[2] === 'AdBlock').length, 2);
