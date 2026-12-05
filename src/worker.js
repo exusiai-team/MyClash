@@ -1,9 +1,12 @@
-import { parseSubscription, mergeSubscriptions, filterProxies, extractRate, sumUserinfo, parseUserinfo, isExpired, isExhausted, dumpConfig, detectAirportName } from './parse.js';
+import { parseSubscription, mergeSubscriptions, filterProxies, extractRate, sumUserinfo, parseUserinfo, isExpired, isExhausted, dumpConfig, detectAirportName, nameConflicts, safePrefix } from './parse.js';
 import { cacheKey, CACHE_TTL_SECONDS } from './cache.js';
 import { isShadowrocket, toShadowrocket } from './rocket.js';
 import { RESULT_PREFIX, RESULT_TTL_SECONDS, BESTIP_KEY, IPV6_ENTRY_KEY, attachTags, markIpv6Entry } from './bestip.js';
-import liteScript from './overrides/lite.js';
-import fullScript from './overrides/full.js';
+import liteScript, { nameFilters as liteFilters, regionRegexes as liteRegions } from './overrides/lite.js';
+import fullScript, { nameFilters as fullFilters } from './overrides/full.js';
+
+// 覆写脚本按节点名称删节点、分组用的正则（两个脚本的都算）：节点前缀不能命中，否则整个机场的节点被误删或误分组
+const NAME_FILTERS = [...liteFilters, ...fullFilters];
 
 const KEY_PREFIX = 'sub:';
 const FETCH_TIMEOUT_MS = 10000;
@@ -37,8 +40,11 @@ const MAX_NODE_NAME = 200;
 // （scripts/sync-scripts.mjs 的同名常量），输出的配置不会带着它们
 const AI_CHAIN_KEY = 'myclash-ai-chain';
 const AI_CHAIN_GROUPS_KEY = 'myclash-ai-chain-groups';
-// 可以整组走链式的地区组（覆写脚本里的组名）
+// 可以整组走链式的地区组（覆写脚本里的组名；管理页 CHAIN_REGIONS 同一份）
 const AI_CHAIN_REGIONS = ['台湾', '美国', '日本', '新加坡', '香港', '家宽节点'];
+// 这些组在覆写脚本里的正则：管理页显示每组有几个节点（/sources 的 node.regions）。
+// 上游改了组名就取不到，/sources 的 chainRegions 少一组，测试会失败
+const CHAIN_REGION_REGEXES = AI_CHAIN_REGIONS.map((name) => [name, liteRegions.get(name)]).filter(([, re]) => re);
 // 每个机场最多勾几个落地节点
 const MAX_LANDING = 20;
 // /sub/<TOKEN>?script=lite|full：在服务端套用覆写脚本，客户端不用再加脚本覆写；不带参数则不覆写
@@ -202,7 +208,8 @@ function numberDuplicatePrefixes(results) {
     seen.set(r.prefix, n);
     if (n > 1) {
       if (r.label === r.prefix) r.label += n;
-      r.prefix += n;
+      // 直接接序号可能拼成倍率写法（Fox → Fox2 像 x2），这时隔一个「-」
+      r.prefix = nameConflicts(`${r.prefix}${n}`, NAME_FILTERS) ? `${r.prefix}-${n}` : `${r.prefix}${n}`;
     }
   }
 }
@@ -210,10 +217,11 @@ function numberDuplicatePrefixes(results) {
 async function fetchSource(env, ctx, source, index, mode, excludeRate) {
   const fallback = source.name || `S${index + 1}`;
   let label = fallback;
-  let prefix = mode === 'none' ? '' : fallback;
+  // 自定义名称照样显示，当前缀时去掉会让覆写脚本误判的部分（美国专线 → 专线），去光了用序号
+  let prefix = mode === 'none' ? '' : (source.name && safePrefix(source.name, NAME_FILTERS)) || `S${index + 1}`;
   const got = await loadSource(env, ctx, source.url);
   if (!source.name) {
-    const detected = detectAirportName(got.disposition, source.url);
+    const detected = detectAirportName(got.disposition, source.url, NAME_FILTERS);
     if (detected) {
       label = detected;
       if (mode === 'name') prefix = detected;
@@ -494,18 +502,22 @@ async function sourceDetails(env, ctx, record, refresh) {
       const names = got.body ? [...new Set((got.parsed ?? parseSubscription(got.body)).proxies.map((p) => String(p.name)))] : [];
       return {
         url,
-        name: detectAirportName(got.disposition, url),
+        name: detectAirportName(got.disposition, url, NAME_FILTERS),
         error: got.error ?? null,
         directError: got.directError ?? null,
         cachedAt: got.cachedAt ?? null,
         fetchedAt: got.fetchedAt ?? null,
         info: got.info,
         blocked: got.blocked,
-        nodes: names.map((name) => ({ name, rate: extractRate(name).rate })),
+        nodes: names.map((name) => ({
+          name,
+          rate: extractRate(name).rate,
+          regions: CHAIN_REGION_REGEXES.filter(([, re]) => re.test(name)).map(([region]) => region),
+        })),
       };
     }),
   );
-  return json({ checkedAt: Date.now(), sources });
+  return json({ checkedAt: Date.now(), chainRegions: CHAIN_REGION_REGEXES.map(([region]) => region), sources });
 }
 
 function putRecord(env, token, record) {

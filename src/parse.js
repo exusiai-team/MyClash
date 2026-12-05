@@ -599,7 +599,7 @@ export function dumpYaml(config) {
  * 机场简称：不逐个对照名称，只按写法规则把订阅文件名（或域名）缩成节点前缀
  * 1. 文件名本身是网址就取主域名；网址、emoji、括号拆掉
  * 2. 按 | / · 、「 - 」等分隔符切段，取第一个还有内容的段，后面多半是口号或网址（一元机场 - 官网 yiyuan.xyz）
- * 3. 去掉会让覆写脚本误判节点的字（见 CONFLICT_*）
+ * 3. 去掉会让覆写脚本误判节点的字（见下面的 nameFilters）
  * 4. 去掉通用词 Cloud、Net、Link、VPN、网络、加速器…，独立成词或黏在后面（FSCloud、SingLink、猫熊网络加速器）都去掉；
  *    结尾的「云」剩 2 个字以上才去掉（良心云 → 良心，念云、69云不动）
  * 5. 中英并列（Nexitally 奶昔、WestData西部数据）只留中文，中文剩一个字（大机场 Big Airport）就留英文
@@ -607,23 +607,72 @@ export function dumpYaml(config) {
  * 全部去光或只剩一个字（clash、config、一串随机字符、永久免费云）就改用订阅域名；中文域名（xn--）转回中文
  */
 
-// 覆写脚本按节点名称分类，机场简称是每个节点名称的一部分：带到这些字，整个机场的节点会被当成信息节点删掉（excludeFilter），
-// 或全被归到地区、倍率、家宽组。测试会拿覆写脚本的正则逐字核对
-const CONFLICT_CJK = new RegExp(
-  [
-    // excludeFilter
-    '群|返利|循环|官网|客服|网站|网址|获取|订阅|流量|到期|机场|下次|版本|官址|备用|过期|已用|联系|邮箱|工单|贩卖|通知|倒卖|防止|国内|地址',
-    '频道|电报|无法|说明|提示|访问|支持|教程|关注|更新|作者|加入|超时|收藏|优惠|福利|邀请|好友|失联|选择|剩余|公益|发布|通路|登录|禁止',
-    '定时|渠道|牢记|永久|余额|阁下|本站|刷新|导航|建议|重置|以下|过滤|機場|訂閱|官網',
-    // 地区
-    '香港|日本|东京|大阪|京都|美国|纽约|洛杉矶|旧金山|芝加哥|休斯顿|迈阿密|西雅图|波士顿|华盛顿|圣何塞|新加坡|狮城|台湾|台北|高雄',
-    // 倍率、家宽
-    '低倍|免费|下载|家宽|住宅|原生|家庭宽带',
-  ].join('|'),
-  'g',
-);
-const CONFLICT_LATIN = /hong\s*kong|japan|america|united\s*states|singapore|taiwan|residential|diztna|[@#]/gi;
-const CONFLICT_WORD = /^(?:hkg?|jpn?|usa?|sgp?|twn?|free|isp|res|expire|traffic)$/i;
+/*
+ * nameFilters：覆写脚本按节点名称删节点（excludeFilter）、分地区 / 倍率 / 家宽组（allRegionDefinitions）的正则，
+ * 由 scripts/build-overrides.mjs 从打包进 Worker 的覆写脚本导出，Worker 传进来。
+ * 机场简称是每个节点名称的一部分：带到会命中的字，整个机场的节点都会被误删或误分组。
+ * 这里不抄一份词表，直接拿覆写脚本的正则核对：上游加了新词（拉斯维加斯）不用改这里。
+ * 简称接上「 | 节点」还命中就不能用（mergeSubscriptions 的节点名称是「前缀 | 原名」）
+ */
+const PROBE_SUFFIX = ' | 节点';
+const compiledFilters = new WeakMap();
+
+function compileFilters(filters) {
+  let compiled = compiledFilters.get(filters);
+  if (compiled) return compiled;
+  // 去掉 g、y：每次都从头比，不受 lastIndex 影响
+  const res = filters.map((re) => new RegExp(re.source, re.flags.replace(/[gy]/g, '')));
+  const hits = (s) => res.some((re) => re.test(s + PROBE_SUFFIX));
+  // 正则里的中文词（包括「^(?!…).*下载」这种写在长式子里的），单独当名称会命中的才算；(?!.*期) 这类前瞻里的字不算。
+  // 先整段去掉这些词，名称留得下其他字（一元机场 → 一元）；去不干净的由 dropConflicts 整词去掉
+  const words = [...new Set(filters.flatMap((re) => re.source.match(/\p{Script=Han}+/gu) ?? []))].filter(hits);
+  words.sort((a, b) => b.length - a.length);
+  compiled = { res, cjk: words.length ? new RegExp(words.join('|'), 'g') : null };
+  compiledFilters.set(filters, compiled);
+  return compiled;
+}
+
+// 名称接上「 | 节点」后第一个命中的位置 [起, 止)；没命中返回 null
+function conflictSpan(name, res) {
+  const probe = name + PROBE_SUFFIX;
+  for (const re of res) {
+    const m = re.exec(probe);
+    if (m) return [m.index, m.index + m[0].length];
+  }
+  return null;
+}
+
+// 去掉命中的词（HK、Free、跨两个词的 Hong Kong），直到不再命中
+function dropConflicts(words, res) {
+  for (;;) {
+    const span = conflictSpan(words.join(' '), res);
+    if (!span) return words;
+    let pos = 0;
+    const kept = words.filter((w) => {
+      const start = pos;
+      pos += w.length + 1;
+      return start + w.length <= span[0] || start >= span[1];
+    });
+    // 命中的不在名称的字上（覆写脚本连「 | 节点」本身都命中），整个名称都不能用
+    if (kept.length === words.length) return [];
+    words = kept;
+  }
+}
+
+/** 名称当节点前缀会不会让覆写脚本误删或误分组 */
+export function nameConflicts(name, filters) {
+  return conflictSpan(name, compileFilters(filters).res) !== null;
+}
+
+/** 自定义的机场名称当前缀：去掉会让覆写脚本误判的部分（美国专线 → 专线），去光了返回 '' */
+export function safePrefix(name, filters) {
+  const { res, cjk } = compileFilters(filters);
+  const s = cjk ? String(name).replace(cjk, ' ') : String(name);
+  return dropConflicts(s.split(/\s+/).filter(Boolean), res).join(' ');
+}
+
+// 通用词，不是名称（跟覆写脚本无关，只为简称好看）
+const GENERIC_CJK = /机场|機場|订阅|訂閱|官网|官網/g;
 // 倍率写法（x2、0.5x、2倍）
 const RATE_LIKE = /[*×✕✖⨯⨉x]\d|\d(?:\.\d+)?(?:倍|[*×✕✖⨯⨉x])/i;
 
@@ -646,22 +695,31 @@ const MAX_NAME_WIDTH = 14;
  * 从订阅响应识别机场简称：先看 Content-Disposition 的文件名，没有（或缩完不剩东西）就用订阅域名
  * @param {string | null} contentDisposition
  * @param {string} url
+ * @param {RegExp[]} filters 覆写脚本的 nameFilters
  */
-export function detectAirportName(contentDisposition, url) {
-  return shortName(fileNameFrom(contentDisposition)) || shortName(domainLabel(url)) || '';
+export function detectAirportName(contentDisposition, url, filters) {
+  return shortName(fileNameFrom(contentDisposition), filters) || shortName(domainLabel(url), filters) || '';
 }
 
-export function shortName(raw) {
+/**
+ * @param {string} raw
+ * @param {RegExp[]} filters 覆写脚本的 nameFilters
+ */
+export function shortName(raw, filters) {
+  const { res, cjk } = compileFilters(filters);
   let s = String(raw ?? '')
     .normalize('NFKC')
     .replace(/[\r\n\t]/g, ' ')
     .trim()
     .replace(/\.(ya?ml|txt|conf|json)$/i, '');
   if (DOMAIN_ONLY.test(s)) s = domainLabel(/^https?:/i.test(s) ? s : `https://${s}`);
-  s = s.replace(URL_LIKE, ' ').replace(PICTOGRAPHIC, ' ').replace(CONFLICT_CJK, ' ').replace(CONFLICT_LATIN, ' ');
+  s = s.replace(URL_LIKE, ' ').replace(PICTOGRAPHIC, ' ').replace(GENERIC_CJK, ' ');
+  if (cjk) s = s.replace(cjk, ' ');
   for (const part of s.split(PART_SEP)) {
-    const words = part.split(/[\s_-]+/).flatMap((w) => w.split(GLUED_BILINGUAL));
-    const name = fitWidth(pickScript(words.map(stripWord).filter(Boolean)));
+    const words = part.split(/[\s_@#-]+/).flatMap((w) => w.split(GLUED_BILINGUAL));
+    const picked = fitWidth(pickScript(dropConflicts(words.map(stripWord).filter(Boolean), res)));
+    // 截短后可能又拼出命中的字，再核一次
+    const name = dropConflicts(picked.split(' ').filter(Boolean), res).join(' ');
     // 只剩一个字（永久免费云 → 云）认不出是哪家
     if ([...name].length >= 2) return name;
   }
@@ -670,7 +728,7 @@ export function shortName(raw) {
 
 function stripWord(word) {
   const w = word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
-  if (!w || NOISE_WORDS.has(w.toLowerCase()) || CONFLICT_WORD.test(w) || RATE_LIKE.test(w)) return '';
+  if (!w || NOISE_WORDS.has(w.toLowerCase()) || RATE_LIKE.test(w)) return '';
   // 随机字符（订阅 token、时间戳）不是名称
   if (/^\d{5,}$/.test(w) || (/^[a-z\d]{16,}$/i.test(w) && /\d/.test(w))) return '';
   // 剩一个字（XCloud → X）由 shortName 判定认不出、改用域名，简称里不留通用词

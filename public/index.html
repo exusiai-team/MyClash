@@ -505,7 +505,7 @@
         <textarea id="bulk-text" placeholder="一行一个订阅链接，或「名称 链接」" aria-label="批量粘贴订阅链接"></textarea>
         <div class="row" style="margin-top:8px"><button type="button" class="btn sm" id="bulk-apply"><svg class="i"><use href="#i-check"/></svg>加入</button></div>
       </div>
-      <p class="hint" style="margin-top:12px">自定义前缀请避免「香港 / 日本 / 美国 / HK / US / JP / 机场 / 订阅」等字样，否则会影响 MyClash 脚本的地区分组与节点过滤。</p>
+      <p class="hint" style="margin-top:12px">自定义前缀里会让 MyClash 脚本误判的字（「香港 / 美国 / HK / 免费 / 官网」等地区、倍率、过滤词）在节点名称里会自动去掉，例如「美国专线」→「专线 | 香港 01」，去光了就用 S1、S2…；这里照样显示你填的名称。</p>
     </section>
 
     <section class="card" aria-labelledby="sec-nodes">
@@ -1197,21 +1197,14 @@
     const limit = effectiveRate(url);
     return !(limit !== null && rateOf(node) >= limit) && !excludeByUrl.get(url)?.has(name);
   }
-  // 可以整组走链式的地区组；正则抄自覆写脚本的 regionDefinitions / homeRegionDefinitions，只用来估算节点数
-  const CHAIN_REGIONS = [
-    ['台湾', /🇹🇼|台湾|台北|高雄|(?<![A-Za-z])TWN?(?![A-Za-z])|taiwan/i],
-    ['美国', /🇺🇸|美国|纽约|洛杉矶|旧金山|芝加哥|休斯顿|迈阿密|西雅图|波士顿|华盛顿|圣何塞|(?<![A-Za-z])USA?(?![A-Za-z])|america|united\s*states/i],
-    ['日本', /🇯🇵|日本|东京|大阪|京都|(?<![A-Za-z])JPN?(?![A-Za-z])|japan/i],
-    ['新加坡', /🇸🇬|新加坡|狮城|(?<![A-Za-z])SGP?(?![A-Za-z])|singapore/i],
-    ['香港', /🇭🇰|香港|(?<![A-Za-z])HKG?(?![A-Za-z])|hong\s*kong/i],
-    ['家宽节点', /家宽|住宅|原生\s*IP|家庭宽带|\bISP\b|\bRES\b|residential/i],
-  ];
+  // 可以整组走链式的地区组（跟 Worker 的 AI_CHAIN_REGIONS 一致）；每个节点归哪些组由 Worker 用覆写脚本的正则算好（/sources 的 node.regions）
+  const CHAIN_REGIONS = ['台湾', '美国', '日本', '新加坡', '香港', '家宽节点'];
   // 整组（点一下切换）、已选的落地节点（点一下移除），与搜索结果（勾选加入，最多列 40 个）
   function renderChain() {
     const urls = currentUrls();
     const kept = urls.flatMap((url) => (sourceByUrl.get(url)?.nodes || []).filter((n) => imported(url, n.name)));
-    $('chain-regions').innerHTML = CHAIN_REGIONS.map(([name, re]) => {
-      const n = kept.filter((node) => re.test(node.name)).length;
+    $('chain-regions').innerHTML = CHAIN_REGIONS.map((name) => {
+      const n = kept.filter((node) => node.regions?.includes(name)).length;
       const on = chainRegions.has(name);
       return `<button type="button" class="rate-chip region${on ? ' on' : ''}${n ? '' : ' none'}" data-region="${name}" aria-pressed="${on}" title="${on ? '取消' : '选'}整组「${name}」走链式">${on ? '🔗 ' : ''}${name}<small>${n}</small></button>`;
     }).join('');

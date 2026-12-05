@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSubscription, parseUri, mergeSubscriptions, sumUserinfo, parseUserinfo, isExpired, isExhausted, detectAirportName, shortName, extractRate, filterProxies, dumpYaml, GROUP_NAME } from '../src/parse.js';
+import { parseSubscription, parseUri, mergeSubscriptions, sumUserinfo, parseUserinfo, isExpired, isExhausted, detectAirportName, shortName, nameConflicts, safePrefix, extractRate, filterProxies, dumpYaml, GROUP_NAME } from '../src/parse.js';
+import { nameFilters as liteFilters } from '../src/overrides/lite.js';
+import { nameFilters as fullFilters } from '../src/overrides/full.js';
 import fs from 'node:fs';
 import { AI_CHAIN_GROUP, AI_CHAIN_GROUPS_KEY, AI_CHAIN_KEY, AI_CHAIN_PREFIX, AI_CHAIN_RELAY, AI_CHAIN_SUFFIX, BESTIP_KEY, BASE_TEST_INTERVAL, BASE_TEST_URL, DIRECT_TEST_URL, REGION_TEST_URLS, SUKKA_CLASSICAL_URL, SUKKA_RULESET_URL, LITE_REMOVED_GROUPS, NOVELAI_GROUP, NOVELAI_TEST_URL, TEST_URLS, githubRawUrlOf, novelAiRules, patchScript, removeGroups, splitSukkaNonIp } from '../scripts/sync-scripts.mjs';
 import vm from 'node:vm';
 import * as yaml from 'js-yaml';
 
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+// Worker 用的是两个覆写脚本导出的 nameFilters（scripts/build-overrides.mjs）
+const FILTERS = [...liteFilters, ...fullFilters];
 
 test('YAML 订阅：取出 proxies / dns / hosts', () => {
   const r = parseSubscription(`
@@ -116,17 +120,17 @@ test('subscription-userinfo 解析与到期判断', () => {
 });
 
 test('识别机场名称：Content-Disposition 优先，其次域名', () => {
-  assert.equal(detectAirportName("attachment; filename*=UTF-8''%E9%AD%94%E6%B3%95%E6%9C%BA%E5%9C%BA.yaml", 'https://x.com'), '魔法');
-  assert.equal(detectAirportName('attachment; filename="FlyCloud"', 'https://x.com'), 'Fly');
-  assert.equal(detectAirportName('attachment; filename=Speed%20Net.yml', 'https://x.com'), 'Speed');
-  assert.equal(detectAirportName(null, 'https://sub.abc-cloud.com/api/v1/client?token=1'), 'abc');
-  assert.equal(detectAirportName(null, 'https://api.foo.co.uk/s'), 'foo');
-  assert.equal(detectAirportName('attachment', 'http://1.2.3.4:8080/s'), '');
-  assert.equal(detectAirportName("attachment; filename*=UTF-8''AB%7CCD", 'https://x.com'), 'AB');
+  assert.equal(detectAirportName("attachment; filename*=UTF-8''%E9%AD%94%E6%B3%95%E6%9C%BA%E5%9C%BA.yaml", 'https://x.com', FILTERS), '魔法');
+  assert.equal(detectAirportName('attachment; filename="FlyCloud"', 'https://x.com', FILTERS), 'Fly');
+  assert.equal(detectAirportName('attachment; filename=Speed%20Net.yml', 'https://x.com', FILTERS), 'Speed');
+  assert.equal(detectAirportName(null, 'https://sub.abc-cloud.com/api/v1/client?token=1', FILTERS), 'abc');
+  assert.equal(detectAirportName(null, 'https://api.foo.co.uk/s', FILTERS), 'foo');
+  assert.equal(detectAirportName('attachment', 'http://1.2.3.4:8080/s', FILTERS), '');
+  assert.equal(detectAirportName("attachment; filename*=UTF-8''AB%7CCD", 'https://x.com', FILTERS), 'AB');
   // 文件名缩完不剩东西就用域名，中文域名转回中文
-  assert.equal(detectAirportName('attachment; filename="clash.yaml"', 'https://sub.mojie.net/s'), 'mojie');
-  assert.equal(detectAirportName("attachment; filename*=UTF-8''%E6%B0%B8%E4%B9%85%E5%85%8D%E8%B4%B9%E4%BA%91", 'https://xn--9kqs1lo79d.cc/s'), '吹雪');
-  assert.equal(detectAirportName(null, 'https://xn--bad!.cc/s'), '');
+  assert.equal(detectAirportName('attachment; filename="clash.yaml"', 'https://sub.mojie.net/s', FILTERS), 'mojie');
+  assert.equal(detectAirportName("attachment; filename*=UTF-8''%E6%B0%B8%E4%B9%85%E5%85%8D%E8%B4%B9%E4%BA%91", 'https://xn--9kqs1lo79d.cc/s', FILTERS), '吹雪');
+  assert.equal(detectAirportName(null, 'https://xn--bad!.cc/s', FILTERS), '');
 });
 
 test('机场简称：常见机场名称按规则缩短', () => {
@@ -170,25 +174,55 @@ test('机场简称：常见机场名称按规则缩短', () => {
     a8f3c9e21b7d4f60aa12: '',
     x2Cloud: '',
   };
-  for (const [raw, short] of Object.entries(cases)) assert.equal(shortName(raw), short, raw);
+  for (const [raw, short] of Object.entries(cases)) assert.equal(shortName(raw, FILTERS), short, raw);
+  // 英文地区、倍率写法整词去掉，其余留下
+  const latin = { 'HK Speed': 'Speed', 'Hong Kong Speed': 'Speed', 'United States Speed': 'Speed', 'Speed Free': 'Speed', 'Speed@tg': 'Speed tg', 'Speed x2': 'Speed' };
+  for (const [raw, short] of Object.entries(latin)) assert.equal(shortName(raw, FILTERS), short, raw);
+});
+
+test('覆写脚本导出 nameFilters：跟脚本里 excludeFilter 与 allRegionDefinitions 的正则一致', () => {
+  for (const [name, exported] of [['script.js', liteFilters], ['script-full.js', fullFilters]]) {
+    const ctx = vm.createContext({ console, structuredClone, URL });
+    vm.runInContext(fs.readFileSync(new URL(`../public/${name}`, import.meta.url), 'utf8'), ctx);
+    const inScript = vm.runInContext('[excludeFilter, ...allRegionDefinitions.map((r) => r.regex)]', ctx);
+    // vm 里建的数组原型不同，转成本环境的数组再比
+    assert.deepEqual(exported.map(String), Array.from(inScript, String), name);
+  }
 });
 
 test('机场简称不会让覆写脚本把整个机场的节点误删或误分组', () => {
-  const ctx = vm.createContext({ console, structuredClone, URL });
-  vm.runInContext(fs.readFileSync(new URL('../public/script.js', import.meta.url), 'utf8'), ctx);
-  const filters = vm.runInContext('[excludeFilter, ...allRegionDefinitions.map((r) => r.regex)]', ctx);
-  // 覆写脚本正则里的每个中文词都拿来组名称，加上英文的地区、倍率写法
-  const words = filters.flatMap((re) => re.source.split('|')).filter((w) => /^[\p{Script=Han}]+$/u.test(w));
+  // 覆写脚本正则里的每段中文（包括写在长式子里的）都拿来组名称，加上英文的地区、倍率写法
+  const words = [...new Set(FILTERS.flatMap((re) => re.source.match(/\p{Script=Han}+/gu) ?? []))];
   const names = [
-    ...words.flatMap((w) => [`${w}快云`, `快${w}云`, `Fast ${w}`]),
-    ...['HK', 'HKG', 'JP', 'US', 'USA', 'SG', 'TW', 'Free', 'ISP', 'RES', 'expire', 'traffic', 'HongKong', 'Japan', 'America', 'United States', 'Singapore', 'Taiwan'].map((w) => `${w} Speed`),
+    ...words.flatMap((w) => [`${w}快云`, `快${w}云`, `Fast ${w}`, `${w}云 | 稳定`]),
+    ...['HK', 'HKG', 'JP', 'US', 'USA', 'SG', 'TW', 'Free', 'ISP', 'RES', 'expire', 'traffic', 'HongKong', 'Hong Kong', 'Japan', 'America', 'United States', 'Singapore', 'Taiwan', 'Hong-Kong'].map((w) => `${w} Speed`),
     ...['x2', '2x', '0.5x', '3倍', 'x0'].map((w) => `Speed ${w}`),
-    'Speed@tg', 'Speed http://a.com', 'speed.com',
+    'Speed@tg', 'Speed http://a.com', 'speed.com', 'Fox2', '原生IP云',
   ];
   for (const raw of names) {
-    const short = shortName(raw);
-    for (const re of filters) assert.ok(!re.test(`${short} | 节点`), `${raw} → ${short} 命中 ${re}`);
+    const short = shortName(raw, FILTERS);
+    assert.ok(!nameConflicts(short, FILTERS), `${raw} → ${short} 仍会命中`);
+    for (const re of FILTERS) assert.ok(!short || !re.test(`${short} | 节点`), `${raw} → ${short} 命中 ${re}`);
   }
+});
+
+test('上游覆写脚本加了新词，机场简称不用改代码就会避开', () => {
+  // 模拟上游在美国地区加上「达拉斯」与英文代号 DFW
+  const filters = [...FILTERS, /达拉斯|(?<![A-Za-z])DFW(?![A-Za-z])/i];
+  assert.equal(shortName('达拉斯快线', filters), '快线');
+  assert.equal(shortName('DFW Speed', filters), 'Speed');
+  assert.equal(shortName('达拉斯快线', FILTERS), '达拉斯快线');
+  for (const raw of ['达拉斯快线', 'DFW Speed']) assert.ok(!nameConflicts(shortName(raw, filters), filters), raw);
+});
+
+test('自定义机场名称当前缀：去掉会让覆写脚本误判的部分', () => {
+  assert.equal(safePrefix('美国专线', FILTERS), '专线');
+  assert.equal(safePrefix('HK Speed', FILTERS), 'Speed');
+  assert.equal(safePrefix('良心云', FILTERS), '良心云');
+  assert.equal(safePrefix('香港', FILTERS), '');
+  // 序号直接接在 x 后面像倍率（Fox2 ≈ x2）
+  assert.equal(nameConflicts('Fox2', FILTERS), true);
+  assert.equal(nameConflicts('Fox-2', FILTERS), false);
 });
 
 test('倍率提取：常见写法与分隔符清理', () => {
