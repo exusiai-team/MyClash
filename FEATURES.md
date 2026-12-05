@@ -26,7 +26,7 @@
 | 缓存 | 每个机场一份 KV 缓存，30 分钟内直接用；更旧的才连机场，最多等 2.5 秒，超时先用旧缓存、背景更新 | `src/worker.js` |
 | 代抓缓存 | 机场屏蔽 Cloudflare（HTTP 403）时由 GitHub Actions 每 24 小时代抓，写进 KV | `scripts/refresh-cache.mjs` |
 | 到期屏蔽 | `subscription-userinfo` 显示已到期或流量用完的机场整个跳过，流量、到期日不计入 | `src/parse.js` |
-| 节点前缀 | 机场简称（文件名 / 域名缩写，去掉会让脚本误判的字）、S1/S2 编号或不加前缀 | `src/parse.js` |
+| 节点前缀 | 机场简称（文件名 / 域名缩写）、S1/S2 编号或不加前缀；简称与自定义名称都去掉会让脚本误删、误分组的字（直接拿打包进 Worker 的覆写脚本正则核对，上游加词不用改代码），自定义名称去光了用编号 | `src/parse.js`、`src/worker.js` |
 | 倍率标注 | 认得 `2x`、`×1.5`、`2倍` 等写法，统一改成 `前缀 \| 2x \| 原名`，1 倍不标 | `src/parse.js` |
 | 去重 | 除名称外设置完全相同的节点只留第一个，信息节点不参与比较 | `src/parse.js` |
 | 节点筛选 | 全局 / 每个机场的倍率门槛，再逐个排除节点；被排除节点的 `dialer-proxy` 依赖者一并去掉 | `src/parse.js`、`public/index.html` |

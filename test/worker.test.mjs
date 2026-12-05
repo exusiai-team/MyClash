@@ -407,6 +407,21 @@ test('节点前缀三种模式：机场名称 / S1S2 / 不加', async (t) => {
   assert.deepEqual(yaml.load(twiceBody).proxies.map((p) => p.name), ['飞云 | 新加坡 01', '飞云2 | 新加坡 01']);
   assert.match(twiceBody, /\[飞云2\] 1 个节点/);
 
+  // 自定义名称当前缀也去掉会让覆写脚本误判的字；去光了用序号；序号接上去像倍率（Fox2 ≈ x2）就隔一个「-」
+  const { token: guarded } = await (
+    await call(env, 'POST', '/api/subs', {
+      body: {
+        name: 'g',
+        prefixMode: 'name',
+        sources: [{ name: '美国专线', url: `${base}/named` }, { name: '香港', url: `${base}/named` }, { name: 'Fox', url: `${base}/named` }, { name: 'Fox', url: `${base}/named` }],
+      },
+    })
+  ).json();
+  const guardedBody = await (await worker.fetch(new Request(`https://w.test/sub/${guarded}`), env)).text();
+  assert.deepEqual(yaml.load(guardedBody).proxies.map((p) => p.name), ['专线 | 新加坡 01', 'S2 | 新加坡 01', 'Fox | 新加坡 01', 'Fox-2 | 新加坡 01']);
+  // 显示的名称照样是填的
+  assert.match(guardedBody, /\[美国专线\] 1 个节点/);
+
   const bad = await (await call(env, 'POST', '/api/subs', { body: { name: 'y', prefixMode: '??', sources: [{ url: base }] } })).json();
   assert.equal(bad.prefixMode, 'name');
 });
@@ -572,8 +587,11 @@ test('GET /api/subs/<TOKEN>/sources：每个机场的流量、到期日、是否
 
   const res = await call(env, 'GET', `/api/subs/${token}/sources`);
   assert.equal(res.status, 200);
-  const { checkedAt, sources } = await res.json();
+  const { checkedAt, chainRegions, sources } = await res.json();
   assert.ok(checkedAt > 0);
+  // 整组走链式的组都在覆写脚本里找得到（上游改了组名这里就失败）；节点归哪些组按覆写脚本的正则算
+  assert.deepEqual(chainRegions, ['台湾', '美国', '日本', '新加坡', '香港', '家宽节点']);
+  assert.deepEqual(sources[0].nodes.map((n) => [n.name, n.regions]), [['🇭🇰 香港 01', ['香港']], ['🇯🇵 日本 01', ['日本']]]);
   assert.deepEqual(sources.map((s) => s.url), urls);
   const [plain, named, expired, failed, cached, usedUp] = sources;
   assert.deepEqual(plain.info, { upload: 1, download: 2, total: 100, expire: 2000000000 });
@@ -629,8 +647,8 @@ test('节点筛选：手动排除与倍率门槛在合并时生效，/sources �
 
   const nodes = await (await call(env, 'GET', `/api/subs/${created.token}/sources`)).json();
   assert.deepEqual(nodes.sources.map((s) => s.nodes), [
-    [{ name: '香港 01 [2x]', rate: 2 }, { name: '日本 01-1.0x', rate: 1 }],
-    [{ name: '美国 01', rate: null }, { name: '香港 01', rate: null }],
+    [{ name: '香港 01 [2x]', rate: 2, regions: ['香港'] }, { name: '日本 01-1.0x', rate: 1, regions: ['日本'] }],
+    [{ name: '美国 01', rate: null, regions: ['美国'] }, { name: '香港 01', rate: null, regions: ['香港'] }],
   ]);
   assert.equal(nodes.sources[0].error, null);
 

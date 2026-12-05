@@ -2,7 +2,8 @@
 //   1. 取 rules 分支的 script.js、script-full.js，放进 public/（不进 git；/script.js、/script-full.js 也由此提供）。
 //      设了 GENERATED_DIR 就从该目录复制（同步流程测试刚生成的文件），否则从 GitHub 的 rules 分支下载；
 //      下载失败时沿用 public/ 里已有的文件，没有就报错。
-//   2. 包成 ES module：public/script.js → src/overrides/lite.js、public/script-full.js → src/overrides/full.js
+//   2. 包成 ES module：public/script.js → src/overrides/lite.js、public/script-full.js → src/overrides/full.js；
+//      默认导出 main，另导出 nameFilters（按节点名称删节点、分组的正则）与 regionRegexes（地区 / 倍率 / 家宽组名 → 正则）
 // 客户端执行的脚本不能有 export，Workers 又不能 eval，所以部署 / 测试前由这里生成（不进 git）。
 // wrangler deploy / dev 会自动执行（wrangler.jsonc 的 build），npm test 前也会执行。
 import { execFileSync } from 'node:child_process';
@@ -61,12 +62,26 @@ const ref = process.env.GENERATED_DIR ? null : await rulesRef();
 for (const { name, to } of TARGETS) {
   const file = new URL(`public/${name}`, root);
   const latest = await fetchGenerated(name, ref);
-  const existing = await readFile(file, 'utf8').catch(() => null);
+  // 只有「还没有这个文件」算没有；读不了（权限等）照样报错，不当成没有
+  const existing = await readFile(file, 'utf8').catch((err) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
   if (latest === null && existing === null) throw new Error(`拿不到 ${name}：rules 分支还没有这个文件，且 public/ 里也没有`);
   if (latest === null) console.warn(`沿用 public/${name}`);
   const source = latest ?? existing;
   // 内容没变就不写，免得 wrangler dev 监看 public/ 时反复重新打包
   if (source !== existing) await writeFile(file, source);
   if (!/^function main\(config\) \{$/m.test(source)) throw new Error(`public/${name} 找不到 main(config)`);
-  await writeFile(new URL(to, root), `// 由 scripts/build-overrides.mjs 从 public/${name} 生成，不要直接修改\n${source}\nexport default main;\n`);
+  // nameFilters：覆写脚本按节点名称删节点、分组用的正则，Worker 拿来核对机场简称（src/parse.js 的 shortName）。
+  // 上游改了这两个名字就在这里报错：同步流程的测试先失败、不推送，部署也停在构建
+  for (const id of ['excludeFilter', 'allRegionDefinitions']) {
+    if (!new RegExp(`^const ${id}\\b`, 'm').test(source)) throw new Error(`public/${name} 找不到 ${id}，上游脚本可能改版了`);
+  }
+  await writeFile(
+    new URL(to, root),
+    `// 由 scripts/build-overrides.mjs 从 public/${name} 生成，不要直接修改\n${source}\nexport default main;\n` +
+      'export const nameFilters = [excludeFilter, ...allRegionDefinitions.map((r) => r.regex)];\n' +
+      'export const regionRegexes = new Map(allRegionDefinitions.map((r) => [r.name, r.regex]));\n',
+  );
 }
