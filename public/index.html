@@ -661,7 +661,8 @@
   function getMode(token) {
     const saved = store.get('mode:' + token);
     if (MODES.some(([id]) => id === saved)) return saved;
-    const mode = saved === 'rocket' ? 'shadowrocket' : saved === 'none' ? 'raw' : 'mihomo';
+    const mode = saved === 'rocket' ? 'shadowrocket' : saved === 'none' ? 'raw'
+      : saved === 'lite' || saved === 'full' ? 'mihomo' : 'auto';
     if (saved) setMode(token, mode);
     return mode;
   }

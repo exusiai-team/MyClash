@@ -7,11 +7,11 @@ const PREVIEW_LIMIT = 64 * 1024; // 预览最多显示的字符数
 const STORE_KEY = 'myclash.converter.tokens'; // 来源指纹 → TOKEN（不存原始网址）
 
 const FORMATS = [
+  { id: 'auto', label: '自动识别', file: '按 User-Agent', use: '同一个链接，小火箭、sing-box、Mihomo 各拿自己的格式；认不出的（含浏览器）给原始订阅', ext: null },
   { id: 'mihomo', label: 'Mihomo', file: 'YAML', use: 'Clash Verge Rev、Mihomo Party、FlClash 等：完整配置（分组、规则、DNS）', ext: 'yaml' },
   { id: 'singbox', label: 'sing-box', file: 'JSON', use: 'sing-box 官方客户端（SFA / SFI / SFM）：完整 JSON 配置', ext: 'json' },
   { id: 'shadowrocket', label: '小火箭', file: 'Base64 节点', use: 'Shadowrocket：节点链接订阅，分流另用配置文件链接', ext: 'txt' },
   { id: 'raw', label: '原始订阅', file: 'YAML 节点', use: '只合并节点、不改分组与规则，交给客户端自己的覆写', ext: 'yaml' },
-  { id: 'auto', label: '自动识别', file: '按 User-Agent', use: '同一个链接，小火箭、sing-box、Mihomo 各拿自己的格式；认不出的（含浏览器）给原始订阅', ext: null },
 ];
 const EXT_BY_FORMAT = { mihomo: 'yaml', raw: 'yaml', singbox: 'json', shadowrocket: 'txt' };
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
@@ -136,7 +136,7 @@ export function mount(root) {
     urls: [],
     errors: [],
     editing: true,
-    format: 'mihomo',
+    format: 'auto',
     token: null, // 当前来源对应的 TOKEN
     fp: null,
     creating: new Map(), // 来源指纹 → 进行中的创建 Promise（同一组来源只 POST 一次，不同来源互不复用）
