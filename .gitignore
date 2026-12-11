@@ -2,9 +2,7 @@ node_modules/
 .wrangler/
 .dev.vars
 dist/
-src/overrides/
-# 由 scripts/build-overrides.mjs 从 rules 分支取来（见 scripts/build-overrides.mjs），不进 main
+# 本地生成的客户端文件和规则产物
 public/script.js
-public/script-full.js
-# scripts/sync-scripts.mjs 的输出目录，由 GitHub Actions 推到 rules 分支
+public/shadowrocket.conf
 rules-out/

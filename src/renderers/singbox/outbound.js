@@ -1,0 +1,522 @@
+// Mihomo 节点 → sing-box 出站（按 sing-box 1.15.0-alpha.18 官方文档与源码核对）。
+// 只做无损转换：遇到 sing-box 表达不了、但会改变连接行为的参数，整条节点不收（返回 reason），
+// 不悄悄丢参数生成一个连不上或行为不同的节点。reason 只写字段名和类型，不带服务器、密码等内容。
+
+/** 渲染器内部 DNS 服务器的 tag（render.js 同名使用） */
+export const DNS_DIRECT = 'dns-direct';
+
+/** 不改变连接行为、sing-box 也没有对应项的调优字段：忽略 */
+const TUNING_KEYS = new Set([
+  // 测速、统计类
+  'benchmark-url',
+  'benchmark-timeout',
+  // QUIC / TUIC / Hysteria 窗口与包大小调优
+  'request-timeout',
+  'max-udp-relay-packet-size',
+  'max-open-streams',
+  'fast-open',
+  'cwnd',
+  'recv-window',
+  'recv-window-conn',
+  'max-datagram-frame-size',
+  'udp-mtu',
+  'initial-stream-receive-window',
+  'max-stream-receive-window',
+  'initial-connection-receive-window',
+  'max-connection-receive-window',
+  // ws 的 http-upgrade 首包优化，不影响能否连通
+  'v2ray-http-upgrade-fast-open',
+]);
+
+const COMMON_KEYS = ['name', 'type', 'server', 'port', 'udp', 'ip-version', 'tfo', 'mptcp', 'interface-name', 'routing-mark', 'dialer-proxy'];
+const TLS_KEYS = ['tls', 'servername', 'sni', 'skip-cert-verify', 'alpn', 'fingerprint', 'client-fingerprint', 'reality-opts', 'ech-opts', 'ca', 'ca-str'];
+const TRANSPORT_KEYS = ['network', 'ws-opts', 'h2-opts', 'grpc-opts', 'http-opts'];
+
+const PROTOCOL_KEYS = {
+  ss: [...COMMON_KEYS, 'cipher', 'password', 'plugin', 'plugin-opts', 'udp-over-tcp', 'udp-over-tcp-version', 'smux', 'client-fingerprint'],
+  vmess: [...COMMON_KEYS, ...TLS_KEYS, ...TRANSPORT_KEYS, 'uuid', 'alterId', 'cipher', 'packet-encoding', 'xudp', 'packet-addr', 'global-padding', 'authenticated-length', 'smux'],
+  vless: [...COMMON_KEYS, ...TLS_KEYS, ...TRANSPORT_KEYS, 'uuid', 'flow', 'encryption', 'packet-encoding', 'xudp', 'packet-addr', 'smux'],
+  trojan: [...COMMON_KEYS, ...TLS_KEYS, ...TRANSPORT_KEYS, 'password', 'ss-opts', 'smux'],
+  hysteria2: [...COMMON_KEYS, ...TLS_KEYS, 'ports', 'password', 'auth', 'up', 'down', 'obfs', 'obfs-password', 'hop-interval'],
+  tuic: [...COMMON_KEYS, ...TLS_KEYS, 'uuid', 'password', 'token', 'ip', 'heartbeat-interval', 'disable-sni', 'reduce-rtt', 'udp-relay-mode', 'congestion-controller', 'udp-over-stream', 'udp-over-stream-version'],
+  http: [...COMMON_KEYS, ...TLS_KEYS, 'username', 'password', 'headers'],
+  socks5: [...COMMON_KEYS, 'tls', 'skip-cert-verify', 'fingerprint', 'username', 'password'],
+  direct: [...COMMON_KEYS],
+};
+PROTOCOL_KEYS.hy2 = PROTOCOL_KEYS.hysteria2;
+
+const SS_METHODS = new Set([
+  'none',
+  'aes-128-gcm',
+  'aes-192-gcm',
+  'aes-256-gcm',
+  'chacha20-ietf-poly1305',
+  'xchacha20-ietf-poly1305',
+  '2022-blake3-aes-128-gcm',
+  '2022-blake3-aes-256-gcm',
+  '2022-blake3-chacha20-poly1305',
+  'aes-128-ctr',
+  'aes-192-ctr',
+  'aes-256-ctr',
+  'aes-128-cfb',
+  'aes-192-cfb',
+  'aes-256-cfb',
+  'rc4-md5',
+  'chacha20-ietf',
+  'xchacha20',
+]);
+const SS_METHOD_ALIASES = { 'chacha20-poly1305': 'chacha20-ietf-poly1305', 'xchacha20-poly1305': 'xchacha20-ietf-poly1305', dummy: 'none', plain: 'none' };
+
+const UTLS_FINGERPRINTS = new Set(['chrome', 'firefox', 'edge', 'safari', '360', 'qq', 'ios', 'android', 'random', 'randomized']);
+const VMESS_SECURITY = new Set(['auto', 'none', 'zero', 'aes-128-gcm', 'chacha20-poly1305', 'aes-128-ctr']);
+const IP_STRATEGY = { ipv4: 'ipv4_only', ipv6: 'ipv6_only', 'ipv4-prefer': 'prefer_ipv4', 'ipv6-prefer': 'prefer_ipv6' };
+
+class Unsupported extends Error {}
+const fail = (reason) => {
+  throw new Unsupported(reason);
+};
+
+/** 值是否「没开」：未设置、false、空串、空数组、空对象 */
+function isEmpty(v) {
+  if (v === undefined || v === null || v === false || v === '') return true;
+  if (Array.isArray(v)) return v.length === 0;
+  if (typeof v === 'object') return Object.keys(v).length === 0;
+  return false;
+}
+
+function toPort(v, field = 'port') {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) fail(`invalid ${field}`);
+  return n;
+}
+
+function toStr(v, field) {
+  if (typeof v !== 'string' && typeof v !== 'number') fail(`invalid ${field}`);
+  return String(v);
+}
+
+function toList(v) {
+  if (v === undefined || v === null || v === '') return [];
+  if (Array.isArray(v)) return v.map(String).filter(Boolean);
+  return String(v)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** Mihomo 的带宽写法（数字 = Mbps，或 "100 Mbps"、"1 Gbps"、"10 MB/s"）→ 整数 Mbps */
+export function parseMbps(v, field) {
+  if (typeof v === 'number') {
+    if (!(v > 0)) fail(`invalid ${field}`);
+    return Math.max(1, Math.round(v));
+  }
+  const m = /^\s*(\d+(?:\.\d+)?)\s*([kmgt]?)(bps|b\/s|b)?\s*$/i.exec(String(v));
+  if (!m) fail(`invalid ${field}`);
+  const scale = { '': 1, k: 1e-3, m: 1, g: 1e3, t: 1e6 }[m[2].toLowerCase()];
+  // 大写 B 是字节
+  const bytes = m[3] && m[3][0] === 'B' ? 8 : 1;
+  const mbps = Number(m[1]) * scale * (m[2] || m[3] ? bytes : 1);
+  if (!(mbps > 0)) fail(`invalid ${field}`);
+  return Math.max(1, Math.round(mbps));
+}
+
+/** 证书指纹：Mihomo 是十六进制（可带冒号），sing-box 1.15 要 base64 */
+function fingerprintToBase64(v) {
+  const hex = String(v).replace(/:/g, '').toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(hex)) fail('invalid fingerprint');
+  let bin = '';
+  for (let i = 0; i < 64; i += 2) bin += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16));
+  return btoa(bin);
+}
+
+function isIp(host) {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');
+}
+
+/** 不认识的字段：没开就忽略，开了就不收这个节点 */
+function checkKeys(node, type) {
+  const allowed = new Set(PROTOCOL_KEYS[type]);
+  for (const [k, v] of Object.entries(node)) {
+    if (allowed.has(k) || TUNING_KEYS.has(k) || k.startsWith('_') || k.startsWith('myclash-')) continue;
+    if (!isEmpty(v)) fail(`unsupported field ${k}`);
+  }
+}
+
+function dialFields(node) {
+  const out = {};
+  if (!isEmpty(node['dialer-proxy'])) out.detour = String(node['dialer-proxy']);
+  if (node.tfo === true) out.tcp_fast_open = true;
+  if (node.mptcp === true) out.tcp_multi_path = true;
+  if (!isEmpty(node['interface-name'])) out.bind_interface = String(node['interface-name']);
+  if (!isEmpty(node['routing-mark'])) {
+    const mark = Number(node['routing-mark']);
+    if (!Number.isInteger(mark) || mark < 0) fail('invalid routing-mark');
+    out.routing_mark = mark;
+  }
+  const ipVersion = node['ip-version'];
+  if (!isEmpty(ipVersion) && ipVersion !== 'dual') {
+    const strategy = IP_STRATEGY[ipVersion];
+    if (!strategy) fail('unsupported ip-version');
+    out.domain_resolver = { server: DNS_DIRECT, strategy };
+  }
+  return out;
+}
+
+function serverFields(node) {
+  if (typeof node.server !== 'string' || !node.server.trim()) fail('missing server');
+  return { server: node.server.trim(), server_port: toPort(node.port) };
+}
+
+/**
+ * TLS 块。force = 协议本身必须 TLS（trojan / hysteria2 / tuic）
+ */
+function tlsFields(node, { force = false, sniKeys = ['sni', 'servername'] } = {}) {
+  const enabled = force || node.tls === true;
+  if (!enabled) {
+    // 这些字段说明节点本该走 TLS，却没开：不猜，不收。
+    // alpn、client-fingerprint、sni 在没开 TLS 时 Mihomo 也不用，订阅里常随手带上，忽略
+    for (const k of ['reality-opts', 'ech-opts', 'fingerprint', 'ca', 'ca-str']) {
+      if (!isEmpty(node[k])) fail(`${k} without tls`);
+    }
+    return undefined;
+  }
+  const tls = { enabled: true };
+  const sni = sniKeys.map((k) => node[k]).find((v) => !isEmpty(v));
+  if (sni !== undefined) tls.server_name = toStr(sni, 'sni');
+  if (node['skip-cert-verify'] === true) tls.insecure = true;
+  const alpn = toList(node.alpn);
+  if (alpn.length) tls.alpn = alpn;
+  if (!isEmpty(node.fingerprint)) tls.certificate_sha256 = [fingerprintToBase64(node.fingerprint)];
+  if (!isEmpty(node['ca-str'])) tls.certificate = String(node['ca-str']);
+  else if (!isEmpty(node.ca)) tls.certificate_path = String(node.ca);
+
+  const fp = node['client-fingerprint'];
+  if (!isEmpty(fp) && fp !== 'none') {
+    if (!UTLS_FINGERPRINTS.has(fp)) fail('unsupported client-fingerprint');
+    tls.utls = { enabled: true, fingerprint: fp };
+  }
+  const reality = node['reality-opts'];
+  if (!isEmpty(reality)) {
+    if (typeof reality['public-key'] !== 'string' || !reality['public-key']) fail('invalid reality-opts');
+    for (const k of Object.keys(reality)) {
+      if (!['public-key', 'short-id', 'support-x25519mlkem768'].includes(k) && !isEmpty(reality[k])) fail(`unsupported reality-opts.${k}`);
+    }
+    tls.reality = { enabled: true, public_key: reality['public-key'], short_id: String(reality['short-id'] ?? '') };
+    // sing-box 的 REALITY 要求 uTLS；Mihomo 没写 client-fingerprint 时同样按 chrome
+    tls.utls ??= { enabled: true, fingerprint: 'chrome' };
+  }
+  const ech = node['ech-opts'];
+  if (!isEmpty(ech) && ech.enable) {
+    for (const k of Object.keys(ech)) {
+      if (!['enable', 'config', 'query-server-name'].includes(k) && !isEmpty(ech[k])) fail(`unsupported ech-opts.${k}`);
+    }
+    tls.ech = { enabled: true };
+    if (!isEmpty(ech.config)) tls.ech.config = ['-----BEGIN ECH CONFIGS-----', String(ech.config), '-----END ECH CONFIGS-----'];
+    if (!isEmpty(ech['query-server-name'])) tls.ech.query_server_name = String(ech['query-server-name']);
+  }
+  return tls;
+}
+
+function wsHeaders(headers) {
+  if (isEmpty(headers)) return undefined;
+  if (typeof headers !== 'object' || Array.isArray(headers)) fail('invalid ws-opts.headers');
+  return Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, String(v)]));
+}
+
+/** v2ray 传输层；tlsOn 用于 h2（只能跑在 TLS 上） */
+function transportFields(node, tlsOn) {
+  const network = node.network ?? 'tcp';
+  switch (network) {
+    case 'tcp':
+      if (!isEmpty(node['http-opts'])) fail('unsupported http-opts');
+      return undefined;
+    case 'ws': {
+      const o = node['ws-opts'] ?? {};
+      for (const k of Object.keys(o)) {
+        if (!['path', 'headers', 'max-early-data', 'early-data-header-name', 'v2ray-http-upgrade', 'v2ray-http-upgrade-fast-open'].includes(k) && !isEmpty(o[k])) {
+          fail(`unsupported ws-opts.${k}`);
+        }
+      }
+      const headers = wsHeaders(o.headers);
+      if (o['v2ray-http-upgrade']) {
+        const t = { type: 'httpupgrade' };
+        if (o.path) t.path = String(o.path);
+        if (headers) {
+          const { Host, host, ...rest } = headers;
+          if (Host ?? host) t.host = Host ?? host;
+          if (Object.keys(rest).length) t.headers = rest;
+        }
+        return t;
+      }
+      const t = { type: 'ws' };
+      if (o.path) t.path = String(o.path);
+      if (headers) t.headers = headers;
+      if (!isEmpty(o['max-early-data'])) t.max_early_data = Number(o['max-early-data']);
+      if (!isEmpty(o['early-data-header-name'])) t.early_data_header_name = String(o['early-data-header-name']);
+      return t;
+    }
+    case 'h2': {
+      if (!tlsOn) fail('h2 without tls');
+      const o = node['h2-opts'] ?? {};
+      const t = { type: 'http' };
+      const host = toList(o.host);
+      if (host.length) t.host = host;
+      if (o.path) t.path = String(o.path);
+      return t;
+    }
+    case 'grpc': {
+      const o = node['grpc-opts'] ?? {};
+      for (const k of Object.keys(o)) if (k !== 'grpc-service-name' && !isEmpty(o[k])) fail(`unsupported grpc-opts.${k}`);
+      const t = { type: 'grpc' };
+      if (o['grpc-service-name']) t.service_name = String(o['grpc-service-name']);
+      return t;
+    }
+    // Mihomo 的 network: http 是 HTTP/1.1 头部伪装的裸 TCP，与 sing-box 的 HTTP 传输不是一回事
+    default:
+      return fail(`unsupported network ${network}`);
+  }
+}
+
+function multiplexFields(smux) {
+  if (isEmpty(smux) || !smux.enabled) return undefined;
+  const m = { enabled: true };
+  const protocol = smux.protocol ?? 'h2mux';
+  if (!['smux', 'yamux', 'h2mux'].includes(protocol)) fail('unsupported smux.protocol');
+  m.protocol = protocol;
+  if (!isEmpty(smux['max-connections'])) m.max_connections = Number(smux['max-connections']);
+  if (!isEmpty(smux['min-streams'])) m.min_streams = Number(smux['min-streams']);
+  if (!isEmpty(smux['max-streams'])) m.max_streams = Number(smux['max-streams']);
+  if (smux.padding) m.padding = true;
+  const brutal = smux['brutal-opts'];
+  if (!isEmpty(brutal) && brutal.enabled) {
+    m.brutal = { enabled: true, up_mbps: parseMbps(brutal.up, 'brutal up'), down_mbps: parseMbps(brutal.down, 'brutal down') };
+  }
+  return m;
+}
+
+/** Mihomo 默认不开 UDP（udp: true 才转发），sing-box 默认两种都开：没开就只放 TCP */
+const tcpOnly = (node) => (node.udp === true ? {} : { network: 'tcp' });
+
+function pluginFields(node) {
+  const plugin = node.plugin;
+  if (isEmpty(plugin)) return {};
+  const o = node['plugin-opts'] ?? {};
+  if (plugin === 'obfs' || plugin === 'simple-obfs') {
+    for (const k of Object.keys(o)) if (!['mode', 'host'].includes(k) && !isEmpty(o[k])) fail(`unsupported plugin-opts.${k}`);
+    const mode = o.mode ?? 'http';
+    if (!['http', 'tls'].includes(mode)) fail('unsupported obfs mode');
+    // Mihomo 的 obfs 默认 host 是 bing.com，sing-box 的默认不同，写明
+    return { plugin: 'obfs-local', plugin_opts: `obfs=${mode};obfs-host=${o.host || 'bing.com'}` };
+  }
+  if (plugin === 'v2ray-plugin') {
+    for (const k of Object.keys(o)) if (!['mode', 'host', 'path', 'tls', 'mux'].includes(k) && !isEmpty(o[k])) fail(`unsupported plugin-opts.${k}`);
+    if ((o.mode ?? 'websocket') !== 'websocket') fail('unsupported v2ray-plugin mode');
+    for (const v of [o.host, o.path]) if (typeof v === 'string' && /[;=\\]/.test(v)) fail('unsupported v2ray-plugin value');
+    const parts = ['mode=websocket'];
+    if (o.tls) parts.push('tls');
+    // Mihomo 的 v2ray-plugin 默认 host bing.com、默认开 mux
+    parts.push(`host=${o.host || 'bing.com'}`);
+    parts.push(`path=${o.path || '/'}`);
+    parts.push(`mux=${o.mux === false ? 0 : 1}`);
+    return { plugin: 'v2ray-plugin', plugin_opts: parts.join(';') };
+  }
+  return fail(`unsupported plugin ${plugin}`);
+}
+
+const converters = {
+  ss(node) {
+    const raw = String(node.cipher ?? '');
+    const method = SS_METHOD_ALIASES[raw] ?? raw;
+    if (!SS_METHODS.has(method)) fail('unsupported cipher');
+    if (method !== 'none' && isEmpty(node.password)) fail('missing password');
+    const out = { type: 'shadowsocks', ...serverFields(node), method, password: String(node.password ?? ''), ...pluginFields(node) };
+    if (node['udp-over-tcp'] === true) {
+      out.udp_over_tcp = { enabled: true, version: Number(node['udp-over-tcp-version'] ?? 1) };
+    } else {
+      Object.assign(out, tcpOnly(node));
+    }
+    const mux = multiplexFields(node.smux);
+    if (mux) out.multiplex = mux;
+    return out;
+  },
+
+  vmess(node) {
+    if (isEmpty(node.uuid)) fail('missing uuid');
+    const security = node.cipher ?? 'auto';
+    if (!VMESS_SECURITY.has(security)) fail('unsupported cipher');
+    const tls = tlsFields(node, { sniKeys: ['servername', 'sni'] });
+    const out = { type: 'vmess', ...serverFields(node), uuid: String(node.uuid), security, alter_id: Number(node.alterId ?? 0), ...tcpOnly(node) };
+    if (node['global-padding']) out.global_padding = true;
+    if (node['authenticated-length']) out.authenticated_length = true;
+    const enc = packetEncoding(node);
+    if (enc) out.packet_encoding = enc;
+    if (tls) out.tls = tls;
+    const transport = transportFields(node, Boolean(tls));
+    if (transport) out.transport = transport;
+    const mux = multiplexFields(node.smux);
+    if (mux) out.multiplex = mux;
+    return out;
+  },
+
+  vless(node) {
+    if (isEmpty(node.uuid)) fail('missing uuid');
+    if (!isEmpty(node.encryption) && node.encryption !== 'none') fail('unsupported encryption');
+    const tls = tlsFields(node, { sniKeys: ['servername', 'sni'] });
+    const out = { type: 'vless', ...serverFields(node), uuid: String(node.uuid), ...tcpOnly(node) };
+    if (!isEmpty(node.flow)) {
+      if (node.flow !== 'xtls-rprx-vision') fail('unsupported flow');
+      out.flow = node.flow;
+    }
+    const enc = packetEncoding(node);
+    if (enc) out.packet_encoding = enc;
+    if (tls) out.tls = tls;
+    const transport = transportFields(node, Boolean(tls));
+    if (transport) out.transport = transport;
+    const mux = multiplexFields(node.smux);
+    if (mux) out.multiplex = mux;
+    return out;
+  },
+
+  trojan(node) {
+    if (isEmpty(node.password)) fail('missing password');
+    if (!isEmpty(node['ss-opts']) && node['ss-opts'].enabled) fail('unsupported ss-opts');
+    const tls = tlsFields(node, { force: true });
+    const out = { type: 'trojan', ...serverFields(node), password: String(node.password), ...tcpOnly(node), tls };
+    const transport = transportFields(node, true);
+    if (transport) out.transport = transport;
+    const mux = multiplexFields(node.smux);
+    if (mux) out.multiplex = mux;
+    return out;
+  },
+
+  hysteria2(node) {
+    const password = node.password ?? node.auth;
+    if (isEmpty(password)) fail('missing password');
+    if (typeof node.server !== 'string' || !node.server.trim()) fail('missing server');
+    const out = { type: 'hysteria2', server: node.server.trim() };
+    if (!isEmpty(node.ports)) {
+      const ranges = String(node.ports)
+        .split(/[,/]/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((part) => {
+          const [a, b = a] = part.split('-').map((x) => toPort(x, 'ports'));
+          if (a > b) fail('invalid ports');
+          return `${a}:${b}`;
+        });
+      if (!ranges.length) fail('invalid ports');
+      out.server_ports = ranges;
+    } else {
+      out.server_port = toPort(node.port);
+    }
+    if (!isEmpty(node['hop-interval'])) {
+      const [lo, hi] = String(node['hop-interval']).split('-').map(Number);
+      if (!(lo > 0) || (hi !== undefined && !(hi >= lo))) fail('invalid hop-interval');
+      out.hop_interval = `${lo}s`;
+      if (hi !== undefined && hi !== lo) out.hop_interval_max = `${hi}s`;
+    }
+    if (!isEmpty(node.up)) out.up_mbps = parseMbps(node.up, 'up');
+    if (!isEmpty(node.down)) out.down_mbps = parseMbps(node.down, 'down');
+    if (!isEmpty(node.obfs)) {
+      if (node.obfs !== 'salamander') fail('unsupported obfs');
+      out.obfs = { type: 'salamander', password: String(node['obfs-password'] ?? '') };
+    }
+    out.password = String(password);
+    out.tls = tlsFields(node, { force: true });
+    return out;
+  },
+
+  tuic(node) {
+    if (!isEmpty(node.token)) fail('unsupported tuic v4 token');
+    if (isEmpty(node.uuid) || isEmpty(node.password)) fail('missing uuid or password');
+    const { server, server_port } = serverFields(node);
+    const tls = tlsFields(node, { force: true });
+    // Mihomo 的 ip：连这个地址，server 仍当 SNI
+    const out = { type: 'tuic', server, server_port, uuid: String(node.uuid), password: String(node.password) };
+    if (!isEmpty(node.ip)) {
+      out.server = String(node.ip);
+      if (!tls.server_name && !isIp(server)) tls.server_name = server;
+    }
+    if (node['disable-sni']) tls.disable_sni = true;
+    if (!isEmpty(node['congestion-controller'])) {
+      if (!['cubic', 'new_reno', 'bbr'].includes(node['congestion-controller'])) fail('unsupported congestion-controller');
+      out.congestion_control = node['congestion-controller'];
+    }
+    if (!isEmpty(node['udp-relay-mode'])) {
+      if (!['native', 'quic'].includes(node['udp-relay-mode'])) fail('unsupported udp-relay-mode');
+      out.udp_relay_mode = node['udp-relay-mode'];
+    }
+    if (node['udp-over-stream']) out.udp_over_stream = true;
+    if (node['reduce-rtt']) out.zero_rtt_handshake = true;
+    if (!isEmpty(node['heartbeat-interval'])) {
+      const ms = Number(node['heartbeat-interval']);
+      if (!(ms > 0)) fail('invalid heartbeat-interval');
+      out.heartbeat = `${ms}ms`;
+    }
+    out.tls = tls;
+    return out;
+  },
+
+  http(node) {
+    const out = { type: 'http', ...serverFields(node) };
+    if (!isEmpty(node.username)) out.username = String(node.username);
+    if (!isEmpty(node.password)) out.password = String(node.password);
+    if (!isEmpty(node.headers)) {
+      if (typeof node.headers !== 'object') fail('invalid headers');
+      out.headers = Object.fromEntries(Object.entries(node.headers).map(([k, v]) => [k, String(v)]));
+    }
+    const tls = tlsFields(node);
+    if (tls) out.tls = tls;
+    return out;
+  },
+
+  socks5(node) {
+    // sing-box 的 SOCKS 出站没有 TLS
+    if (node.tls === true) fail('socks5 over tls');
+    if (!isEmpty(node.fingerprint)) fail('fingerprint without tls');
+    const out = { type: 'socks', ...serverFields(node), version: '5', ...tcpOnly(node) };
+    if (!isEmpty(node.username)) out.username = String(node.username);
+    if (!isEmpty(node.password)) out.password = String(node.password);
+    return out;
+  },
+
+  direct() {
+    return { type: 'direct' };
+  },
+};
+converters.hy2 = converters.hysteria2;
+
+function packetEncoding(node) {
+  const pe = node['packet-encoding'];
+  if (!isEmpty(pe)) {
+    if (pe === 'packetaddr' || pe === 'packet') return 'packetaddr';
+    if (pe === 'xudp') return 'xudp';
+    fail('unsupported packet-encoding');
+  }
+  if (node.xudp === true) return 'xudp';
+  if (node['packet-addr'] === true) return 'packetaddr';
+  return undefined;
+}
+
+/**
+ * 转一个 Mihomo 节点。
+ * @returns {{ ok: true, outbound: object } | { ok: false, reason: string }}
+ */
+export function convertNode(node) {
+  try {
+    if (!node || typeof node !== 'object') fail('not an object');
+    if (typeof node.name !== 'string' || !node.name) fail('missing name');
+    const type = String(node.type ?? '').toLowerCase();
+    const convert = converters[type];
+    if (!convert) fail(`unsupported type ${type || '(none)'}`);
+    checkKeys(node, type);
+    const body = convert(node);
+    const dial = dialFields(node);
+    return { ok: true, outbound: { ...body, tag: node.name, ...dial } };
+  } catch (e) {
+    if (e instanceof Unsupported) return { ok: false, reason: e.message };
+    throw e;
+  }
+}
+
+export const SUPPORTED_TYPES = Object.keys(converters);
