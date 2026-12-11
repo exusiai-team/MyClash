@@ -10,7 +10,7 @@ MyClash GitHub Action（每天）
   → 轮询状态直到 done
   → GET 结果 JSON
   → 写 MyClash KV：res:<token>
-MyClash Worker 生成订阅时读 KV，给节点挂隐藏标签，交给覆写脚本分组
+MyClash Worker 生成 Mihomo / sing-box 配置时读 KV，给节点挂隐藏标签，交给公共规划分组
 ```
 
 ---
@@ -187,11 +187,11 @@ uv run python -m app.classify --input sub.yaml --output result.json [--profile c
 ## 附：MyClash 这边会怎么用（供参考，不需要 best-ip 实现）
 
 1. Action 拿到结果后，按 name 建索引，写进 KV `res:<token>`。
-2. Worker 生成订阅时，先按 `name` 匹配，匹配不上再用 `fingerprint`。匹配上的节点挂 `proxy._bestip = {…}`，在执行覆写脚本前完成，节点名不变。
-3. 覆写脚本经补丁后，按标签细化分组：
+2. Worker 生成 Mihomo / sing-box 配置时（`?format=mihomo|singbox`），先按 `name` 匹配，匹配不上再用 `fingerprint`。匹配上的节点挂 `proxy._bestip = {…}`，在公共规划（`src/core/planner.js`）前完成，节点名不变。原始订阅（不带参数或 `?format=raw`，Action 交给 best-ip 的就是这份节点）不挂标签。
+3. 公共规划按标签细化分组（`src/core/bestip.js`，开关在 `BESTIP_OPTIONS`）：
    - 家宽组：正则命中 ∪ `usage_type ∈ {residential, mobile}`（mobile 是否计入可以配置）。
    - 可选剔除：名字写了家宽，但 `usage_type = hosting` 的节点。
-   - 原生 IP 组：`native = true`。
    - 地区组：`country_code` 与名字推断的地区冲突时，以实测结果为准（可配置）。
-   - AI 组：只放 `ai.* = ok` 的节点。
-4. 输出 YAML 前删掉 `_bestip`。没有扫描数据的节点按原正则逻辑归类。
+   - AI 链式代理整组复制时，有标签的只取实测家宽。
+   - 原生 IP、AI 可用性目前只保存在结果里，不单独建组。
+4. 输出配置前删掉 `_bestip`。没有扫描数据的节点按原正则逻辑归类。

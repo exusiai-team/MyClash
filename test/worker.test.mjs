@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 import * as yaml from 'js-yaml';
 import worker from '../src/worker.js';
 import { cacheKey } from '../src/cache.js';
@@ -128,7 +129,7 @@ test('/sub/<TOKEN>：小火箭来拿时给小火箭的节点链接，其他客�
   assert.ok(Array.isArray(yaml.load(await (await get('Shadowrocket/2070', '?script=lite')).text())['proxy-groups']));
 });
 
-test('/sub/<TOKEN>?script=：在服务端套用精简 / 全量覆写脚本', async (t) => {
+test('/sub/<TOKEN>?script=：旧脚本链接统一迁移至 Mihomo', async (t) => {
   const upstream = await startUpstream();
   t.after(() => upstream.close());
   const env = { SUB_STORE: memoryKv() };
@@ -147,13 +148,14 @@ test('/sub/<TOKEN>?script=：在服务端套用精简 / 全量覆写脚本', asy
   assert.equal(plain.headers.get('content-disposition'), `attachment; filename*=UTF-8''${encodeURIComponent('手机')}`);
 
   const groups = {};
-  for (const [mode, label] of [['lite', '精简'], ['full', '全量']]) {
+  for (const mode of ['lite', 'full']) {
     const res = await get(`?script=${mode}`);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-disposition'), `attachment; filename*=UTF-8''${encodeURIComponent('手机')}`);
     assert.ok(res.headers.get('subscription-userinfo'));
     const body = await res.text();
-    assert.match(body, new RegExp(`已套用${label}版覆写脚本`));
+    assert.match(body, /Mihomo 配置/);
+    assert.equal(res.headers.has('x-myclash-migration'), mode === 'full');
     assert.match(body, /^# \[S1\] 2 个节点$/m);
     const config = yaml.load(body);
     groups[mode] = config['proxy-groups'].map((g) => g.name);
@@ -164,7 +166,7 @@ test('/sub/<TOKEN>?script=：在服务端套用精简 / 全量覆写脚本', asy
     assert.equal(config['proxy-groups'].find((g) => g.name === 'AI')['default-selected'], undefined);
   }
   assert.ok(!groups.lite.includes('YouTube'));
-  assert.ok(groups.full.includes('YouTube'));
+  assert.deepEqual(groups.full, groups.lite);
 
   assert.equal((await get('?script=nope')).status, 400);
 });
@@ -282,13 +284,13 @@ test('/sub/<TOKEN>：浏览器网址栏打开时跳到管理页自动导入，�
 
   const nav = await open('?script=full', browser);
   assert.equal(nav.status, 302);
-  assert.equal(nav.headers.get('location'), `https://w.test/#import=${token}&script=full`);
+  assert.equal(nav.headers.get('location'), `https://w.test/#import=${token}&format=mihomo`);
   assert.equal((await open('', browser)).headers.get('location'), `https://w.test/#import=${token}`);
 
   // 客户端与管理页的 fetch 照常拿到配置
   const sub = await open('?script=lite', { Accept: '*/*' });
   assert.equal(sub.status, 200);
-  assert.equal(sub.headers.get('profile-web-page-url'), `https://w.test/#import=${token}&script=lite`);
+  assert.equal(sub.headers.get('profile-web-page-url'), `https://w.test/#import=${token}&format=mihomo`);
   assert.equal((await open('', {})).headers.get('profile-web-page-url'), `https://w.test/#import=${token}`);
 });
 
@@ -486,7 +488,7 @@ test('立即刷新缓存：触发 GitHub Actions，1 分钟内只能按一次', 
   assert.equal(calls.length, 1);
 });
 
-test('覆写脚本同步状态：读最近一次执行与最后更新，存 5 分钟；立即同步要有 TOKEN，10 分钟限一次', async (t) => {
+test('规则发布状态：读最近一次执行与最后更新，存 5 分钟；立即同步要有 TOKEN，10 分钟限一次', async (t) => {
   const env = { SUB_STORE: memoryKv(), GITHUB_REPO: 'me/repo' };
   const calls = [];
   const realFetch = globalThis.fetch;
@@ -496,36 +498,36 @@ test('覆写脚本同步状态：读最近一次执行与最后更新，存 5 �
       return Response.json({ workflow_runs: [{ status: 'completed', conclusion: 'failure', event: 'schedule', created_at: '2026-10-23T18:43:00Z', html_url: 'https://github.com/me/repo/actions/runs/1' }] });
     }
     if (String(url).includes('/commits?')) {
-      return Response.json([{ html_url: 'https://github.com/me/repo/commit/abc', commit: { message: 'chore(script): 同步上游覆写脚本\n\n正文', committer: { date: '2026-10-22T18:44:00Z' } } }]);
+      return Response.json([{ html_url: 'https://github.com/me/repo/commit/abc', commit: { message: 'chore(rules): 更新规则\n\n正文', committer: { date: '2026-10-22T18:44:00Z' } } }]);
     }
     return new Response(null, { status: 204 });
   };
   t.after(() => (globalThis.fetch = realFetch));
 
-  const status = await (await call(env, 'GET', '/api/scripts')).json();
+  const status = await (await call(env, 'GET', '/api/rules')).json();
   assert.deepEqual(status, {
     run: { status: 'completed', conclusion: 'failure', event: 'schedule', createdAt: Date.parse('2026-10-23T18:43:00Z'), url: 'https://github.com/me/repo/actions/runs/1' },
-    updated: { at: Date.parse('2026-10-22T18:44:00Z'), message: 'chore(script): 同步上游覆写脚本', url: 'https://github.com/me/repo/commit/abc' },
+    updated: { at: Date.parse('2026-10-22T18:44:00Z'), message: 'chore(rules): 更新规则', url: 'https://github.com/me/repo/commit/abc' },
     canTrigger: false,
   });
-  assert.equal(calls[0].url, 'https://api.github.com/repos/me/repo/actions/workflows/sync-scripts.yml/runs?per_page=1');
-  assert.equal(calls[1].url, 'https://api.github.com/repos/me/repo/commits?sha=rules&path=script.js&per_page=1');
+  assert.equal(calls[0].url, 'https://api.github.com/repos/me/repo/actions/workflows/sync-rules.yml/runs?per_page=1');
+  assert.equal(calls[1].url, 'https://api.github.com/repos/me/repo/commits?sha=rules&path=manifest.json&per_page=1');
   assert.equal(calls[0].init.headers.Authorization, undefined);
   // 第二次读 KV，不再打 GitHub
-  await call(env, 'GET', '/api/scripts');
+  await call(env, 'GET', '/api/rules');
   assert.equal(calls.length, 2);
 
   const { token } = await (await call(env, 'POST', '/api/subs', { body: { name: 'x', sources: [{ url: 'https://a.test' }] } })).json();
-  assert.equal((await call(env, 'POST', `/api/subs/${token}/sync-scripts`)).status, 501);
+  assert.equal((await call(env, 'POST', `/api/subs/${token}/sync-rules`)).status, 501);
   env.GITHUB_TOKEN = 'ghp_x';
-  assert.equal((await call(env, 'POST', '/api/subs/' + '0'.repeat(32) + '/sync-scripts')).status, 404);
-  assert.equal((await call(env, 'POST', `/api/subs/${token}/sync-scripts`)).status, 200);
-  assert.equal(calls[2].url, 'https://api.github.com/repos/me/repo/actions/workflows/sync-scripts.yml/dispatches');
+  assert.equal((await call(env, 'POST', '/api/subs/' + '0'.repeat(32) + '/sync-rules')).status, 404);
+  assert.equal((await call(env, 'POST', `/api/subs/${token}/sync-rules`)).status, 200);
+  assert.equal(calls[2].url, 'https://api.github.com/repos/me/repo/actions/workflows/sync-rules.yml/dispatches');
   assert.equal(calls[2].init.headers.Authorization, 'Bearer ghp_x');
-  assert.equal((await call(env, 'POST', `/api/subs/${token}/sync-scripts`)).status, 429);
+  assert.equal((await call(env, 'POST', `/api/subs/${token}/sync-rules`)).status, 429);
   assert.equal(calls.length, 3);
   // 触发后清掉缓存，下次重新读 GitHub
-  assert.equal((await (await call(env, 'GET', '/api/scripts')).json()).canTrigger, true);
+  assert.equal((await (await call(env, 'GET', '/api/rules')).json()).canTrigger, true);
   assert.equal(calls.length, 5);
 });
 
@@ -779,4 +781,162 @@ test('机场订阅缓存：抓不到又没有缓存的机场 5 分钟内不再�
 
   await call(env, 'GET', `/api/subs/${token}/sources?refresh=1`);
   assert.equal(hits.filter((u) => u.endsWith('/token-error')).length, 2);
+});
+
+test('显式格式覆盖 UA；自动识别仅在 auto 开启，冲突参数及退役脚本明确报错', async (t) => {
+  const upstream = await startUpstream();
+  t.after(() => upstream.close());
+  const env = { SUB_STORE: memoryKv() };
+  const url = 'http://127.0.0.1:' + upstream.address().port + '/yaml';
+  const { token } = await (await call(env, 'POST', '/api/subs', { body: { name: '本地', sources: [{ url }] } })).json();
+  const get = (query, ua = '') => worker.fetch(new Request('https://w.test/sub/' + token + query, { headers: { 'User-Agent': ua } }), env);
+  for (const q of ['format=', 'format=x', 'format=raw&script=lite', 'format=raw&format=mihomo', 'script=lite&script=full']) {
+    assert.equal((await get('?' + q)).status, 400, q);
+  }
+  assert.equal((await worker.fetch(new Request('https://w.test/script-full.js'), env)).status, 410);
+  for (const [query, ua, format] of [
+    ['', 'sing-box/1.15', 'raw'], ['?format=auto', 'Mozilla/5.0', 'raw'],
+    ['?format=auto', 'Mihomo/1.19', 'mihomo'], ['?format=auto', 'clash.meta', 'mihomo'],
+    ['?format=raw', 'Shadowrocket', 'raw'], ['?format=auto', 'Shadowrocket/1', 'shadowrocket'],
+    ['?format=shadowrocket', 'sing-box', 'shadowrocket'], ['?format=auto', 'sing-box/1.15', 'singbox'],
+    ['?format=singbox', 'Shadowrocket', 'singbox'], ['?format=mihomo&script=lite', 'SFA', 'mihomo'],
+  ]) {
+    const res = await get(query, ua);
+    const body = await res.text();
+    assert.equal(res.status, 200, query + ua + body.slice(0, 100));
+    assert.equal(res.headers.get('x-myclash-format'), format);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.ok(res.headers.get('subscription-userinfo'));
+    assert.equal(res.headers.get('x-myclash-nodes'), '2');
+    assert.match(res.headers.get('vary'), /User-Agent/);
+    if (format === 'singbox') {
+      assert.match(res.headers.get('content-type'), /application\/json/);
+      assert.ok(JSON.parse(body).outbounds.some(o => o.tag === '默认代理'));
+    } else if (format === 'shadowrocket') assert.match(Buffer.from(body, 'base64').toString(), /ss:\/\//);
+    else assert.equal(Boolean(yaml.load(body).rules?.includes('MATCH,漏网之鱼')), format === 'mihomo');
+  }
+});
+
+test('GET /api/meta：不需要 TOKEN，给出格式、整组链式地区与目标内核版本', async () => {
+  const env = { SUB_STORE: memoryKv() };
+  const res = await call(env, 'GET', '/api/meta');
+  assert.equal(res.status, 200);
+  const meta = await res.json();
+  const engines = JSON.parse(readFileSync(new URL('../config/engines.json', import.meta.url), 'utf8'));
+  assert.deepEqual(meta.engines, engines);
+  assert.deepEqual(meta.formats, ['auto', 'mihomo', 'singbox', 'shadowrocket', 'raw']);
+  assert.deepEqual(meta.chainRegions, ['台湾', '美国', '日本', '新加坡', '香港', '家宽节点']);
+});
+
+test('format=raw 显式拿原始订阅不挂 best-ip 标签；sing-box 用上 best-ip 与链式，节点数不含复制品', async (t) => {
+  const upstream = await startUpstream();
+  t.after(() => upstream.close());
+  const env = { SUB_STORE: memoryKv() };
+  const url = `http://127.0.0.1:${upstream.address().port}/yaml`;
+  const { token } = await (
+    await call(env, 'POST', '/api/subs', { body: { name: 's', prefixMode: 'none', aiChainGroups: ['日本'], sources: [{ url, aiChain: ['🇭🇰 香港 01'] }] } })
+  ).json();
+  await env.SUB_STORE.put(
+    RESULT_PREFIX + token,
+    JSON.stringify({ scanId: 'x', finishedAt: '2026-11-20T00:00:00Z', nodeCount: 1, ipv6Hosts: ['hk.node'], nodes: [{ name: '🇭🇰 香港 01', fingerprint: 'none', tag: { country_code: 'HK', usage_type: 'residential', native: true, score: 80, risk: null, ai: {} } }] }),
+  );
+  const get = (query) => worker.fetch(new Request(`https://w.test/sub/${token}${query}`), env);
+
+  const raw = await get('?format=raw');
+  const rawText = await raw.text();
+  assert.equal(raw.headers.get('x-myclash-format'), 'raw');
+  assert.ok(!/_bestip|myclash-|dialer-proxy/.test(rawText), '原始订阅不带内部标记与链式');
+
+  const sb = await get('?format=singbox');
+  assert.equal(sb.status, 200);
+  assert.equal(sb.headers.get('x-myclash-nodes'), '2');
+  const text = await sb.text();
+  assert.ok(!/_bestip|myclash-/.test(text), 'sing-box 输出不带内部标记');
+  const config = JSON.parse(text);
+  const byTag = new Map(config.outbounds.map((o) => [o.tag, o]));
+  const hk = config.outbounds.find((o) => o.server === 'hk.node' && !o.detour);
+  // best-ip：本机能用 IPv6 连上的节点只用 IPv6
+  assert.equal(hk.domain_resolver?.strategy, 'ipv6_only');
+  // 单独勾的香港与整组日本各有一份经「AI链式代理」中转的复制品
+  const copies = config.outbounds.filter((o) => o.detour === 'AI链式代理').map((o) => o.server).sort();
+  assert.deepEqual(copies, ['hk.node', 'jp.node']);
+  assert.equal(byTag.get('AI').default, '日本-链式');
+  assert.equal(byTag.get('AI链式代理').type, 'selector');
+
+  const mh = await get('?format=mihomo');
+  assert.equal(mh.headers.get('x-myclash-nodes'), '2');
+});
+
+test('节点统计口径：来源 / 实际输出 / 协议不支持 / 名称过滤分开；全部被过滤时不给成功配置', async (t) => {
+  const ss = (name, server) => ({ name, type: 'ss', server, port: 1, cipher: 'aes-128-gcm', password: 'x' });
+  const ssr = { name: '🇺🇸 美国 ssr', type: 'ssr', server: 'us.node', port: 1, cipher: 'aes-128-cfb', password: 'x', protocol: 'origin', obfs: 'plain' };
+  const bodies = {
+    // 2 个正常节点 + 1 个信息节点（规划按名称剔除）+ 1 个 sing-box 不支持的 ssr（名称带地区，Mihomo 照收）
+    '/mixed': [ss('🇭🇰 香港 01', 'hk.node'), ss('🇯🇵 日本 01', 'jp.node'), ss('剩余流量：10G', 'info.node'), ssr],
+    '/info': [ss('剩余流量：10G', 'a.node'), ss('官网 example', 'b.node')],
+    '/ssr': [ssr],
+  };
+  const server = http.createServer((req, res) => res.end(yaml.dump({ proxies: bodies[req.url] })));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const env = { SUB_STORE: memoryKv() };
+  const tokenFor = async (path) =>
+    (await (await call(env, 'POST', '/api/subs', { body: { name: 'n', prefixMode: 'none', sources: [{ url: `http://127.0.0.1:${server.address().port}${path}` }] } })).json()).token;
+  const get = (token, format) => worker.fetch(new Request(`https://w.test/sub/${token}?format=${format}`), env);
+  const counts = (res) => ['source-nodes', 'nodes', 'skipped', 'filtered'].map((h) => res.headers.get(`x-myclash-${h}`));
+
+  const mixed = await tokenFor('/mixed');
+  const mh = await get(mixed, 'mihomo');
+  assert.equal(mh.status, 200);
+  assert.deepEqual(counts(mh), ['4', '3', null, '1']);
+  const sb = await get(mixed, 'singbox');
+  assert.equal(sb.status, 200);
+  assert.deepEqual(counts(sb), ['4', '2', '1', '1']);
+  assert.deepEqual(counts(await get(mixed, 'raw')), ['4', '4', null, null]);
+
+  // 全部是信息节点：两种完整配置都拒绝，不给只剩直连的配置；错误信息不带节点内容
+  const info = await tokenFor('/info');
+  for (const format of ['mihomo', 'singbox']) {
+    const res = await get(info, format);
+    assert.equal(res.status, 502, format);
+    assert.ok(!/a.node|b.node/.test(await res.text()));
+  }
+  // 全部是 sing-box 不支持的协议
+  assert.equal((await get(await tokenFor('/ssr'), 'singbox')).status, 502);
+});
+
+test('节点统计：开启链式（单选 + 整组）并有名称过滤时，输出数取规划结果，不含直连与链式复制品', async (t) => {
+  const ss = (name, server) => ({ name, type: 'ss', server, port: 1, cipher: 'aes-128-gcm', password: 'S3cret' });
+  const server = http.createServer((req, res) =>
+    res.end(yaml.dump({ proxies: [ss('🇭🇰 香港 01', 'hk.node'), ss('🇯🇵 日本 01', 'jp.node'), ss('剩余流量：10G', 'info.node')] })),
+  );
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const env = { SUB_STORE: memoryKv() };
+  const url = `http://127.0.0.1:${server.address().port}/s`;
+  const { token } = await (
+    await call(env, 'POST', '/api/subs', { body: { name: 'c', prefixMode: 'none', aiChainGroups: ['日本'], sources: [{ url, aiChain: ['🇭🇰 香港 01'] }] } })
+  ).json();
+  const counts = (res) => ['source-nodes', 'nodes', 'skipped', 'filtered'].map((h) => res.headers.get(`x-myclash-${h}`));
+  for (const format of ['mihomo', 'singbox']) {
+    const res = await worker.fetch(new Request(`https://w.test/sub/${token}?format=${format}`), env);
+    const body = await res.text();
+    assert.equal(res.status, 200, format);
+    assert.deepEqual(counts(res), ['3', '2', null, '1'], format);
+    // 链式复制品确实在配置里（2 份），但不算节点数
+    assert.equal((body.match(/🔗 /g) ?? []).length >= 2, true, format);
+  }
+});
+
+test('本机预览没有 GITHUB_REPO：GET /api/rules 直接 501，不请求 GitHub，也不会触发 Actions', async (t) => {
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push(String(url));
+    return realFetch(url, init);
+  };
+  t.after(() => (globalThis.fetch = realFetch));
+  const env = { SUB_STORE: memoryKv(), GITHUB_REPO: '', GITHUB_TOKEN: '' };
+  assert.equal((await call(env, 'GET', '/api/rules')).status, 501);
+  assert.deepEqual(calls.filter((u) => u.includes('github.com')), []);
 });

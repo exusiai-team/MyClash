@@ -364,6 +364,7 @@
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
 </style>
+<link rel="stylesheet" href="/converter.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -386,13 +387,15 @@
   <span class="logo"><svg class="i"><use href="#i-merge"/></svg></span>
   <div>
     <h1>MyClash 订阅合并</h1>
-    <p>把多个机场订阅合并成一个链接，服务端直接套用 MyClash 覆写脚本，到期或流量用完的机场自动屏蔽。</p>
+    <p>把多个机场订阅合并成一个链接，服务端生成适合客户端的配置，到期或流量用完的机场自动屏蔽。</p>
   </div>
 </header>
 
 <main>
   <!-- ===== 清单 ===== -->
   <div id="view-list">
+    <div id="converter"></div>
+
     <section class="card">
       <div class="card-head">
         <h2>我的合并订阅 <span class="count" id="count"></span></h2>
@@ -410,21 +413,22 @@
     <section class="card">
       <div class="card-head"><h2>客户端怎么用</h2></div>
       <ol class="steps">
-        <li>在订阅卡片选覆写脚本：<b>精简</b>（推荐，分流组：Google、NovelAI、AI、Apple、AdBlock）或<b>全量</b>（另加 Telegram、Steam、YouTube、Netflix、GitHub、Microsoft 等）。</li>
+        <li>选择客户端。Mihomo 和 sing-box 提供完整配置；「自动识别」按客户端请求选择格式，无法识别时返回原始订阅。</li>
         <li>按「复制链接」或「一键导入 Clash」，在 Clash Verge Rev / Mihomo Party / FlClash / Bettbox 等 mihomo 客户端添加<b>远程订阅</b>，并打开自动更新。
-          链接已经套用好脚本，<b>客户端不要再加脚本覆写</b>，否则会覆写两次。</li>
-        <li><b>关闭客户端的 DNS 覆写</b>（MyClash 脚本要求）。</li>
-        <li><b>iPhone 用小火箭</b>：订阅卡片选「小火箭」，先按「导入节点到小火箭」，再按「导入分流配置」（分流组同精简版）。详细步骤与省电设置见下方「iPhone 小火箭教程」。</li>
+          Mihomo 配置已包含分流规则，<b>客户端不要再加脚本覆写</b>，否则会覆写两次。</li>
+        <li><b>关闭客户端的 DNS 覆写</b>。sing-box 请复制链接，作为远程配置添加。</li>
+        <li><b>iPhone 用小火箭</b>：订阅卡片选「小火箭」，先按「导入节点到小火箭」，再按「导入分流配置」。详细步骤与省电设置见下方「iPhone 小火箭教程」。</li>
       </ol>
-      <p class="note">两个版本都是 <a href="https://github.com/AIsouler/MyClash">AIsouler/MyClash</a> 脚本的修改版：分流组用各自服务的网址测速（参考 Bettbox 的服务检测），HuggingFace 不走「AI」组、改走「默认代理」。
+      <p class="note">自动识别在浏览器中预览的是原始订阅。要查看完整配置，请先选择对应的客户端。
         已到期或流量用完的机场会在合并时自动屏蔽，客户端显示的流量与到期日也不计入它。</p>
       <div class="sync-row">
-        <span id="sync-status">正在读取覆写脚本的同步状态…</span>
-        <button type="button" class="btn sm ghost hidden" id="sync-btn" title="让 GitHub Actions 立刻从上游同步覆写脚本（10 分钟限一次）"><svg class="i"><use href="#i-refresh"/></svg>立即同步</button>
+        <span id="sync-status">正在读取规则发布状态…</span>
+        <span id="engine-versions" class="hidden"></span>
+        <button type="button" class="btn sm ghost hidden" id="sync-btn" title="让 GitHub Actions 更新规则数据（10 分钟限一次）"><svg class="i"><use href="#i-refresh"/></svg>更新规则</button>
       </div>
       <details class="more"><summary>iPhone 小火箭教程（导入与省电）</summary>
         <p class="hint">小火箭读不了 mihomo 的规则集，所以节点和分流分开导入：订阅只给节点，分流用 <code>/shadowrocket.conf</code>。
-          这份配置的分流组同精简版，规则集改用 blackmatrix7 的小火箭 <code>.list</code>，没有 HuggingFace 分流，广告规则只用 AdvertisingLite。AI 默认台湾，订阅里没有台湾节点时手动改选「美国」；要固定用某个节点，在地区组里选「&lt;地区&gt;-节点」。</p>
+          这份配置的分流组与 Mihomo 略有不同，规则集改用 blackmatrix7 的小火箭 <code>.list</code>，没有 HuggingFace 分流，广告规则只用 AdvertisingLite。AI 默认台湾，订阅里没有台湾节点时手动改选「美国」；要固定用某个节点，在地区组里选「&lt;地区&gt;-节点」。</p>
         <ol class="steps">
           <li>用非中国区的 Apple ID 在 App Store 购买安装 Shadowrocket。</li>
           <li>用 iPhone 的 Safari 打开本页，导入订阅，订阅卡片选「<b>小火箭</b>」。</li>
@@ -445,11 +449,9 @@
           另外，全局路由保持「配置」，不装模块、不开 MitM；配置里的测速间隔为 10 分钟，不要改小。</p>
       </details>
       <details class="more"><summary>想自己在客户端覆写？</summary>
-        <p class="hint">订阅卡片选「不覆写」，再对这个订阅添加<b>脚本覆写</b>，填入精简版或全量版：</p>
+        <p class="hint">订阅卡片选「原始订阅」，再对这个订阅添加<b>脚本覆写</b>，填入以下链接：</p>
         <div class="linkbox"><code class="link" id="script-url"></code>
-          <button type="button" class="icon-btn" id="copy-script" title="复制精简版链接" aria-label="复制精简版链接"><svg class="i"><use href="#i-copy"/></svg></button></div>
-        <div class="linkbox"><code class="link" id="script-full-url"></code>
-          <button type="button" class="icon-btn" id="copy-script-full" title="复制全量版链接" aria-label="复制全量版链接"><svg class="i"><use href="#i-copy"/></svg></button></div>
+          <button type="button" class="icon-btn" id="copy-script" title="复制独立脚本链接" aria-label="复制独立脚本链接"><svg class="i"><use href="#i-copy"/></svg></button></div>
       </details>
       <details class="more"><summary>安全提醒</summary>
         <p class="hint">每个订阅链接里的 TOKEN 都等同密码，拿到的人就能用你的节点，也能编辑或删除这个订阅。如果外流了，按「换 TOKEN」，旧链接会立刻失效，再把新链接贴回客户端就好。</p>
@@ -540,7 +542,7 @@
         <span class="hint" id="chain-summary"></span>
       </div>
       <p class="hint sec-desc">选中的节点各复制一份（名称前加 🔗），复制品经「AI链式代理」组中转（默认香港，客户端里改选后会记住；选「直连」就是不中转）；原节点不动，照常在台湾、家宽节点等组里直接连接。
-        「AI」组默认选第一个整组的「<地区>-链式」组，没选整组就默认选第一个节点的复制品。适合只能经中转连上的家宽节点。只对精简 / 全量覆写的链接生效。</p>
+        「AI」组默认选第一个整组的「<地区>-链式」组，没选整组就默认选第一个节点的复制品。适合只能经中转连上的家宽节点。只对Mihomo / sing-box 配置的链接生效。</p>
       <h3 class="chain-sub">整组</h3>
       <p class="hint">点一下选整个地区组，组里的节点都复制一份经中转，放进「<地区>-链式」组，例如选「台湾」就有「台湾-链式」；有 best-ip 实测数据时只复制实测是家宽的节点。数字是会导入的节点数，按名称估算。</p>
       <div class="chips" id="chain-regions" style="margin-top:8px"></div>
@@ -563,7 +565,7 @@
 <dialog id="preview-dlg" aria-labelledby="preview-title">
   <div class="dlg-head">
     <h2 id="preview-title">预览</h2>
-    <button type="button" class="btn sm" id="download-btn"><svg class="i"><use href="#i-download"/></svg>下载 YAML</button>
+    <button type="button" class="btn sm" id="download-btn"><svg class="i"><use href="#i-download"/></svg>下载文件</button>
     <button type="button" class="icon-btn" id="close-preview" title="关闭" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
   </div>
   <div class="dlg-body">
@@ -587,6 +589,8 @@
 
   // 管理页由 Worker 提供，API 与订阅链接都在同一个地址
   const workerUrl = location.origin;
+  // 本机预览（wrangler dev 等）：没有线上 GitHub 仓库与工作流，不读规则发布状态，也不显示触发线上任务的按钮
+  const LOCAL = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(location.hostname);
 
   // --- 工具 ---
   function escapeHtml(s) {
@@ -645,7 +649,7 @@
     toast(`已复制${what}`);
   }
 
-  // --- 这个浏览器生成或导入过的 TOKEN，与每个订阅选的覆写版本 ---
+  // --- 这个浏览器生成或导入过的 TOKEN，与每个订阅选的客户端 ---
   function getTokens() {
     try { return JSON.parse(store.get('tokens') || '[]'); } catch { return []; }
   }
@@ -653,19 +657,25 @@
   function addToken(t) { saveTokens([t, ...getTokens()]); }
   function removeToken(t) { saveTokens(getTokens().filter((x) => x !== t)); }
 
-  // 覆写脚本：lite / full 由 Worker 直接套用（?script=），none 输出未覆写的合并结果；
-  // rocket 给 iPhone 小火箭用：订阅只取节点（同 none），分流另外导入 /shadowrocket.conf
-  const MODES = [['lite', '精简'], ['full', '全量'], ['rocket', '小火箭'], ['none', '不覆写']];
-  function getMode(token) { const m = store.get('mode:' + token); return MODES.some(([x]) => x === m) ? m : 'lite'; }
+  const MODES = [['auto', '自动识别'], ['mihomo', 'Mihomo'], ['singbox', 'sing-box'], ['shadowrocket', '小火箭'], ['raw', '原始订阅']];
+  function getMode(token) {
+    const saved = store.get('mode:' + token);
+    if (MODES.some(([id]) => id === saved)) return saved;
+    const mode = saved === 'rocket' ? 'shadowrocket' : saved === 'none' ? 'raw'
+      : saved === 'lite' || saved === 'full' ? 'mihomo' : 'auto';
+    if (saved) setMode(token, mode);
+    return mode;
+  }
   function setMode(token, mode) { store.set('mode:' + token, mode); }
-  function subUrl(token, mode = 'none') { return `${workerUrl}/sub/${token}` + (mode === 'none' || mode === 'rocket' ? '' : `?script=${mode}`); }
+  function subUrl(token, mode) { return `${workerUrl}/sub/${token}?format=${mode}`; }
   const rocketConfUrl = () => `${workerUrl}/shadowrocket.conf`;
-  const importLabel = (mode) => (mode === 'rocket' ? '导入节点到小火箭' : '一键导入 Clash');
-  // 切换覆写版本时更新卡片：链接、导入按钮文字，以及只有小火箭才显示的配置链接
+  const importLabel = (mode) => mode === 'shadowrocket' ? '导入节点到小火箭' : mode === 'singbox' ? '一键导入 sing-box' : '一键导入 Clash';
+  const canImport = (mode) => ['mihomo', 'singbox', 'shadowrocket', 'raw'].includes(mode);
   function applyMode(item, mode) {
     item.querySelector('.link').textContent = subUrl(item.dataset.token, mode);
     item.querySelector('.import-label').textContent = importLabel(mode);
-    for (const el of item.querySelectorAll('.rocket-only')) el.classList.toggle('hidden', mode !== 'rocket');
+    item.querySelector('[data-act="import"]').classList.toggle('hidden', !canImport(mode));
+    for (const el of item.querySelectorAll('.rocket-only')) el.classList.toggle('hidden', mode !== 'shadowrocket');
   }
 
   // --- 两个画面：清单 / 编辑；编辑页记在浏览记录里，浏览器的「返回」会回到清单 ---
@@ -695,7 +705,7 @@
   function itemHtml(it) {
     const token = escapeHtml(it.token);
     const mode = getMode(it.token);
-    const rocket = mode === 'rocket' ? '' : ' hidden';
+    const rocket = mode === 'shadowrocket' ? '' : ' hidden';
     return `<article class="sub" data-token="${token}" data-name="${escapeHtml(it.name)}">
       <div class="sub-head"><h3>${escapeHtml(it.name)}</h3><span class="hint">更新于 ${fmtTime(it.updatedAt)}</span></div>
       <div class="chips">
@@ -705,18 +715,18 @@
         ${filterChips(it)}
       </div>
       <div class="sub-mode">
-        <span class="hint">覆写脚本</span>
-        <div class="seg" role="radiogroup" aria-label="覆写脚本">${MODES.map(([m, label]) =>
+        <span class="hint">客户端</span>
+        <div class="seg" role="radiogroup" aria-label="客户端">${MODES.map(([m, label]) =>
           `<label><input type="radio" name="mode-${token}" value="${m}"${m === mode ? ' checked' : ''}><span>${label}</span></label>`).join('')}</div>
       </div>
       <div class="linkbox"><code class="link">${escapeHtml(subUrl(it.token, mode))}</code>
         <button type="button" class="icon-btn" data-act="copy" title="复制订阅链接" aria-label="复制订阅链接">${icon('copy')}</button></div>
-      <p class="hint rocket-only${rocket}">iPhone 小火箭：上面的订阅只含节点，分流规则用下面的配置（对标精简版）。先「导入节点到小火箭」，再「导入分流配置」。</p>
+      <p class="hint rocket-only${rocket}">iPhone 小火箭：上面的订阅只含节点，分流规则用下面的配置。先「导入节点到小火箭」，再「导入分流配置」。</p>
       <div class="linkbox rocket-only${rocket}"><code class="link link-conf">${escapeHtml(rocketConfUrl())}</code>
         <button type="button" class="icon-btn" data-act="copy-conf" title="复制小火箭配置链接" aria-label="复制小火箭配置链接">${icon('copy')}</button></div>
       <div class="actions">
         <button type="button" class="btn primary" data-act="copy">${icon('copy')}复制链接</button>
-        <button type="button" class="btn" data-act="import">${icon('download')}<span class="import-label">${importLabel(mode)}</span></button>
+        <button type="button" class="btn${canImport(mode) ? '' : ' hidden'}" data-act="import">${icon('download')}<span class="import-label">${importLabel(mode)}</span></button>
         <button type="button" class="btn rocket-only${rocket}" data-act="import-conf">${icon('download')}导入分流配置</button>
         <span class="grow"></span>
         <button type="button" class="btn ghost" data-act="preview">${icon('eye')}预览</button>
@@ -740,11 +750,14 @@
     </div>`;
   }
 
-  // 从订阅链接或 TOKEN 导入；链接带 ?script= 时一并记住覆写版本
+  // 导入时把历史脚本参数迁移为客户端选择。
   async function importFrom(input) {
     const m = String(input).match(/[a-f0-9]{32}/);
     if (!m) return showMsg($('import-msg'), '找不到 TOKEN，请粘贴 32 位的 TOKEN 或完整订阅链接');
-    const mode = String(input).match(/[?&]script=(lite|full)\b/)?.[1];
+    const params = new URLSearchParams(String(input).split('?')[1] || '');
+    const format = params.get('format');
+    const mode = MODES.some(([id]) => id === format) ? format :
+      ['lite', 'full'].includes(params.get('script')) ? 'mihomo' : null;
     try {
       const { name } = await api('GET', '/subs/' + m[0]);
       const existed = getTokens().includes(m[0]);
@@ -787,9 +800,12 @@
         case 'copy': return copy(subUrl(token, mode));
         case 'import':
           // 小火箭的 URL scheme 直接把网址接在路径后面，不编码
-          location.href = mode === 'rocket'
-            ? `shadowrocket://add/${subUrl(token, mode)}`
-            : `clash://install-config?url=${encodeURIComponent(subUrl(token, mode))}&name=${encodeURIComponent(name)}`;
+          // sing-box 图形客户端的远程配置导入写法见官方文档 clients/general.md
+          location.href = mode === 'shadowrocket'
+            ? `shadowrocket://add/${workerUrl}/sub/${token}`
+            : mode === 'singbox'
+              ? `sing-box://import-remote-profile?url=${encodeURIComponent(subUrl(token, mode))}#${encodeURIComponent(name)}`
+              : `clash://install-config?url=${encodeURIComponent(subUrl(token, mode))}&name=${encodeURIComponent(name)}`;
           return;
         case 'import-conf': location.href = `shadowrocket://config/add/${rocketConfUrl()}`; return;
         case 'copy-conf': return copy(rocketConfUrl(), '小火箭配置链接');
@@ -940,8 +956,10 @@
     $('check-btn').disabled = true;
     render();
     try {
-      const { sources } = await api('GET', `/subs/${editingToken}/sources${refresh ? '?refresh=1' : ''}`);
-      if (seq === checkSeq) sourceByUrl = new Map(sources.map((s) => [s.url, s]));
+      const { sources, chainRegions: choices } = await api('GET', `/subs/${editingToken}/sources${refresh ? '?refresh=1' : ''}`);
+      if (seq !== checkSeq) return;
+      availableRegions = choices;
+      sourceByUrl = new Map(sources.map((s) => [s.url, s]));
     } catch (e) {
       if (seq === checkSeq) showMsg($('edit-msg'), '读取机场失败：' + e.message);
     } finally {
@@ -1000,7 +1018,7 @@
     $('edit-msg').textContent = '';
     $('bulk-box').hidden = true;
     $('bulk-btn').setAttribute('aria-expanded', 'false');
-    $('refresh-btn').classList.toggle('hidden', !record);
+    $('refresh-btn').classList.toggle('hidden', !record || LOCAL);
     $('check-btn').classList.toggle('hidden', !record);
     $('check-hint').textContent = record
       ? '显示的是 Worker 缓存的资料（30 分钟内抓过的不再连机场），按「重新检查」重新连机场；已到期或流量用完的机场合并时自动屏蔽，续费或流量重置后自动恢复。'
@@ -1197,16 +1215,16 @@
     const limit = effectiveRate(url);
     return !(limit !== null && rateOf(node) >= limit) && !excludeByUrl.get(url)?.has(name);
   }
-  // 可以整组走链式的地区组（跟 Worker 的 AI_CHAIN_REGIONS 一致）；每个节点归哪些组由 Worker 用覆写脚本的正则算好（/sources 的 node.regions）
-  const CHAIN_REGIONS = ['台湾', '美国', '日本', '新加坡', '香港', '家宽节点'];
+  // 使用服务端规划器的地区顺序；尚未保存的订阅仅显示已有选择。
+  let availableRegions = [];
   // 整组（点一下切换）、已选的落地节点（点一下移除），与搜索结果（勾选加入，最多列 40 个）
   function renderChain() {
     const urls = currentUrls();
     const kept = urls.flatMap((url) => (sourceByUrl.get(url)?.nodes || []).filter((n) => imported(url, n.name)));
-    $('chain-regions').innerHTML = CHAIN_REGIONS.map((name) => {
+    $('chain-regions').innerHTML = [...new Set([...availableRegions, ...chainRegions])].map((name) => {
       const n = kept.filter((node) => node.regions?.includes(name)).length;
       const on = chainRegions.has(name);
-      return `<button type="button" class="rate-chip region${on ? ' on' : ''}${n ? '' : ' none'}" data-region="${name}" aria-pressed="${on}" title="${on ? '取消' : '选'}整组「${name}」走链式">${on ? '🔗 ' : ''}${name}<small>${n}</small></button>`;
+      return `<button type="button" class="rate-chip region${on ? ' on' : ''}${n ? '' : ' none'}" data-region="${escapeHtml(name)}" aria-pressed="${on}" title="${on ? '取消' : '选'}整组「${escapeHtml(name)}」走链式">${on ? '🔗 ' : ''}${escapeHtml(name)}<small>${n}</small></button>`;
     }).join('');
     const picked = urls.flatMap((url, i) => [...(landingByUrl.get(url) || [])].map((name) => ({ url, i, name, ok: imported(url, name) })));
     $('chain-picked').innerHTML = picked.length
@@ -1408,7 +1426,7 @@
 
   // --- 预览 ---
   let previewText = '';
-  let previewName = '';
+  let previewName = '', previewType = '';
   const stat = (label, value) => `<div class="stat"><span>${label}</span><b>${escapeHtml(value)}</b></div>`;
   async function preview(token, name, mode) {
     $('preview-title').textContent = `预览：${name}`;
@@ -1421,12 +1439,21 @@
     try {
       const res = await fetch(subUrl(token, mode), { cache: 'no-store' });
       previewText = await res.text();
-      previewName = name;
+      previewType = res.headers.get('content-type') || 'text/plain';
+      const ext = previewType.includes('json') ? 'json' : previewType.includes('yaml') ? 'yaml' : 'txt';
+      previewName = (name || 'config') + '.' + ext;
       if (res.ok) {
-        const count = [...previewText.matchAll(/\] (\d+) 个节点/g)].reduce((n, m) => n + Number(m[1]), 0);
+        // 口径与 Worker 的响应头一致：来源 = 合并后的机场节点；输出 = 配置里实际的机场节点（不含内置直连与链式复制品）
+        const header = (name) => Number(res.headers.get(name)) || 0;
+        const source = header('X-MyClash-Source-Nodes');
+        const count = header('X-MyClash-Nodes');
         const excluded = [...previewText.matchAll(/已排除 (\d+) 个/g)].reduce((n, m) => n + Number(m[1]), 0);
-        const tiles = [stat('节点数', count)];
-        if (excluded) tiles.push(stat('已排除', excluded));
+        const tiles = [stat('来源节点', source), stat('输出节点', count)];
+        if (excluded) tiles.push(stat('手动排除', excluded));
+        const skipped = header('X-MyClash-Skipped');
+        if (skipped) tiles.push(stat('协议不支持', skipped));
+        const filtered = header('X-MyClash-Filtered');
+        if (filtered) tiles.push(stat('名称过滤 / 重名', filtered));
         const v = parseInfo(res.headers.get('subscription-userinfo'));
         if (v) {
           tiles.push(stat('已用 / 总流量', `${size(v.upload + v.download)} / ${v.total ? size(v.total) : '—'}`));
@@ -1459,17 +1486,15 @@
   $('preview-dlg').addEventListener('click', (e) => { if (e.target === $('preview-dlg')) $('preview-dlg').close(); });
   $('download-btn').onclick = () => {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([previewText], { type: 'text/yaml' }));
-    a.download = (previewName || 'config') + '.yaml';
+    a.href = URL.createObjectURL(new Blob([previewText], { type: previewType }));
+    a.download = previewName;
     a.click();
     URL.revokeObjectURL(a.href);
   };
   $('script-url').textContent = `${workerUrl}/script.js`;
-  $('copy-script').onclick = () => copy($('script-url').textContent, '精简版脚本链接');
-  $('script-full-url').textContent = `${workerUrl}/script-full.js`;
-  $('copy-script-full').onclick = () => copy($('script-full-url').textContent, '全量版脚本链接');
+  $('copy-script').onclick = () => copy($('script-url').textContent, '独立脚本链接');
 
-  // --- 覆写脚本同步状态（GitHub Actions「同步上游覆写脚本」）---
+  // 规则数据发布状态
   const link = (url, label) => `<a href="${escapeHtml(url)}" target="_blank" rel="noopener">${label}</a>`;
   function syncRunPill(run) {
     if (run.status !== 'completed') return pill('pending', '同步中');
@@ -1478,24 +1503,29 @@
     return pill('fail', '同步失败');
   }
   async function loadSync() {
+    if (LOCAL) {
+      $('sync-status').textContent = '本机预览：不读取线上规则发布状态';
+      $('sync-btn').classList.add('hidden');
+      return;
+    }
     try {
-      const { run, updated, canTrigger } = await api('GET', '/scripts');
+      const { run, updated, canTrigger } = await api('GET', '/rules');
       const parts = [];
-      if (updated) parts.push(`覆写脚本更新于 ${link(updated.url, ago(updated.at))}`);
-      if (run) parts.push(`上次自动同步 ${link(run.url, ago(run.createdAt))} ${syncRunPill(run)}`);
+      if (updated) parts.push(`规则更新于 ${link(updated.url, ago(updated.at))}`);
+      if (run) parts.push(`上次执行 ${link(run.url, ago(run.createdAt))} ${syncRunPill(run)}`);
       $('sync-status').innerHTML = parts.join(' · ') || '还没有同步记录';
       // 触发要用这个浏览器记得的任一 TOKEN，防止任何人都能触发
       $('sync-btn').classList.toggle('hidden', !canTrigger || getTokens().length === 0);
       if (run && run.status !== 'completed') setTimeout(loadSync, 60000);
     } catch (e) {
-      $('sync-status').textContent = '读取覆写脚本同步状态失败：' + e.message;
+      $('sync-status').textContent = '读取规则发布状态失败：' + e.message;
     }
   }
   $('sync-btn').onclick = async () => {
     $('sync-btn').disabled = true;
     try {
-      await api('POST', `/subs/${getTokens()[0]}/sync-scripts`);
-      toast('已开始同步，约 1 分钟后完成；上游有更新时会自动重新部署');
+      await api('POST', `/subs/${getTokens()[0]}/sync-rules`);
+      toast('已提交规则更新任务，可稍后查看发布状态');
       setTimeout(loadSync, 5000);
     } catch (e) { toast(e.message, 'err'); }
     finally { setTimeout(() => ($('sync-btn').disabled = false), 5000); }
@@ -1505,14 +1535,33 @@
   const fromHash = new URLSearchParams(location.hash.slice(1));
   if (fromHash.has('import')) {
     history.replaceState(null, '', location.pathname);
-    const script = fromHash.get('script');
-    importFrom(fromHash.get('import') + (script ? `?script=${script}` : ''));
+    importFrom(fromHash.get('import') + '?' + fromHash.toString());
   }
   // 重新整理时停在编辑页的浏览记录上：回到清单
   if (history.state?.view === 'edit') history.replaceState(null, '');
   // 等清单清掉失效的 TOKEN 后再读同步状态，「立即同步」才不会用到失效的 TOKEN
   loadList().catch((e) => { $('list').innerHTML = '<p class="msg err">读取失败：' + escapeHtml(e.message) + '</p>'; }).finally(loadSync);
+  // 转换向导（/converter.js）生成成功后收进「我的合并订阅」：只记 TOKEN 与客户端、刷新清单，不跳转
+  window.addEventListener('myclash:created', (e) => {
+    const { token, format } = e.detail || {};
+    if (!/^[a-f0-9]{32}$/.test(token ?? '')) return;
+    addToken(token);
+    if (MODES.some(([id]) => id === format)) setMode(token, format);
+    loadList().catch(() => {});
+  });
+
+  // 公共选项：整组链式的地区（新建订阅还没有 TOKEN，等不到 /sources）与生成配置对照的内核版本
+  api('GET', '/meta').then((meta) => {
+    if (!availableRegions.length) { availableRegions = meta.chainRegions || []; renderChain(); }
+    const e = meta.engines || {};
+    if (e.mihomo || e.singbox) {
+      // 只是生成配置时对照的版本，不代表在各客户端里验证过
+      $('engine-versions').textContent = `· 配置按 Mihomo ${e.mihomo || '—'}、sing-box ${e.singbox || '—'} 的写法生成（目标版本，未在各客户端实测）`;
+      $('engine-versions').classList.remove('hidden');
+    }
+  }).catch(() => {});
 })();
 </script>
+<script type="module" src="/converter.js"></script>
 </body>
 </html>

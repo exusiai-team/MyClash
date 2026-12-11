@@ -1,0 +1,123 @@
+/* 首页转换向导（converter.js）。沿用管理页的变量：字体、主色、圆角、暗色；变量缺失时用相近的后备值 */
+.cv {
+  --cv-accent: var(--accent, #4f6ef7);
+  --cv-border: var(--border, #e4e8ef);
+  --cv-card: var(--card, #fff);
+  --cv-sunken: var(--sunken, #f4f6f9);
+  --cv-text: var(--text, #111827);
+  --cv-muted: var(--muted, #5b6577);
+  --cv-r: var(--r, 10px);
+  --cv-r-lg: var(--r-lg, 14px);
+  display: block;
+  margin-bottom: 16px;
+  padding: 20px;
+  border: 1px solid var(--cv-border);
+  border-radius: var(--r-xl, 18px);
+  background: var(--cv-card);
+  box-shadow: var(--shadow, 0 6px 20px -8px rgba(16, 24, 40, .08));
+  color: var(--cv-text);
+}
+.cv * { box-sizing: border-box; min-width: 0; }
+
+.cv-head { margin-bottom: 16px; }
+.cv-head h2 { margin: 0 0 4px; font-size: 17px; font-weight: 650; }
+.cv-hint { margin: 6px 0 0; color: var(--cv-muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.cv-hint[data-kind="error"] { color: var(--danger, #d92d20); }
+
+/* 桌面：左侧来源与选择，右侧结果；窄屏单列 */
+.cv-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.cv-col { display: grid; gap: 16px; }
+@media (max-width: 760px) {
+  .cv { padding: 16px; border-radius: var(--r-lg, 14px); }
+  .cv-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+
+.cv-step { padding: 16px; border: 1px solid var(--cv-border); border-radius: var(--cv-r-lg); background: var(--cv-sunken); }
+.cv-step h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 15px; font-weight: 650; }
+.cv-num {
+  display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--cv-accent); color: var(--accent-text, #fff); font-size: 13px; font-weight: 700;
+}
+.cv-label { display: block; margin: 10px 0 6px; color: var(--cv-muted); font-size: 13px; font-weight: 500; }
+.cv-label:first-of-type { margin-top: 0; }
+.cv input[type="text"], .cv textarea {
+  width: 100%; padding: 8px 12px; border: 1px solid var(--border-strong, #d2d8e2); border-radius: var(--cv-r);
+  background: var(--field, #fff); color: var(--cv-text); font: inherit; font-size: 14px;
+}
+.cv input[type="text"] { height: 38px; }
+.cv textarea { min-height: 110px; font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 13px; resize: vertical; }
+.cv input:focus-visible, .cv textarea:focus-visible, .cv button:focus-visible, .cv summary:focus-visible, .cv pre:focus-visible {
+  outline: none; box-shadow: var(--ring, 0 0 0 3px rgba(79, 110, 247, .28)); border-color: var(--cv-accent);
+}
+
+.cv-masked-box { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+.cv-masked {
+  flex: 1 1 220px; margin: 0; padding: 8px 12px; list-style: none; border: 1px dashed var(--border-strong, #d2d8e2);
+  border-radius: var(--cv-r); background: var(--field, #fff); font-family: var(--mono, monospace); font-size: 12.5px;
+}
+.cv-masked li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-example { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.cv-example .cv-hint { margin: 0; }
+
+.cv-formats { display: grid; gap: 8px; }
+.cv-format {
+  display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--cv-border);
+  border-radius: var(--cv-r); background: var(--cv-card); cursor: pointer; transition: border-color .15s, background-color .15s;
+}
+.cv-format:hover { background: var(--hover, #eef1f6); }
+.cv-format:has(input:checked) { border-color: var(--cv-accent); background: var(--accent-soft, rgba(79, 110, 247, .1)); }
+.cv-format input { flex: none; margin: 3px 0 0; accent-color: var(--cv-accent); }
+.cv-format-body { display: grid; gap: 2px; }
+.cv-format-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 600; font-size: 14px; }
+.cv-format-use { color: var(--cv-muted); font-size: 12.5px; line-height: 1.45; }
+.cv-tag {
+  padding: 0 7px; border: 1px solid var(--cv-border); border-radius: 999px; background: var(--cv-sunken);
+  color: var(--cv-muted); font-size: 11.5px; font-weight: 500;
+}
+
+.cv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cv-status { margin: 10px 0 0; min-height: 1.5em; font-size: 13.5px; color: var(--cv-muted); overflow-wrap: anywhere; }
+.cv-status[data-kind="ok"] { color: var(--ok, #0f8a5f); }
+.cv-status[data-kind="error"] { color: var(--danger, #d92d20); }
+.cv-result { display: grid; gap: 12px; margin-top: 12px; }
+.cv-stats { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: 13.5px; }
+.cv-stats dt { color: var(--cv-muted); }
+.cv-stats dd { margin: 0; overflow-wrap: anywhere; }
+.cv-linkrow { padding: 8px 10px; border: 1px solid var(--cv-border); border-radius: var(--cv-r); background: var(--code-bg, #f6f8fa); }
+.cv-link { font-family: var(--mono, monospace); font-size: 12.5px; overflow-wrap: anywhere; word-break: break-all; }
+.cv-note { padding: 10px 12px; border-radius: var(--cv-r); background: var(--accent-soft, rgba(79, 110, 247, .1)); font-size: 13px; line-height: 1.5; }
+.cv-note p { margin: 0 0 6px; }
+.cv-note .cv-actions .cv-link { flex: 1 1 200px; }
+.cv-preview summary { cursor: pointer; color: var(--cv-accent); font-size: 13.5px; }
+.cv-pre {
+  max-height: 360px; margin: 8px 0 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--cv-border); border-radius: var(--cv-r);
+  background: var(--code-bg, #f6f8fa); font-family: var(--mono, monospace); font-size: 12px; line-height: 1.5; white-space: pre;
+}
+
+/* 管理页没载入时（单独测试组件）按钮的后备样式；管理页的 .btn 会覆盖成同一外观 */
+.cv button.btn, .cv a.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 14px;
+  border: 1px solid var(--border-strong, #d2d8e2); border-radius: var(--cv-r); background: var(--cv-card); color: var(--cv-text);
+  font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;
+}
+.cv button.btn.sm, .cv a.btn.sm { height: 32px; padding: 0 12px; font-size: 13px; }
+.cv button.btn.primary, .cv a.btn.primary { border-color: var(--cv-accent); background: var(--cv-accent); color: var(--accent-text, #fff); }
+.cv button.btn:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 760px) {
+  .cv button.btn, .cv a.btn { min-height: 40px; }
+  .cv-actions > button.btn, .cv-actions > a.btn { flex: 1 1 auto; }
+  .cv-rocket-steps li { align-items: stretch; }
+}
+
+/* 第 3 步的空状态：还没有来源时给出明显的开始按钮 */
+.cv-empty {
+  display: grid; justify-items: start; gap: 6px; margin-bottom: 12px; padding: 16px;
+  border: 1px dashed var(--border-strong, #d2d8e2); border-radius: var(--cv-r); background: var(--cv-card);
+}
+.cv-empty[hidden] { display: none; }
+.cv-empty-title { margin: 0; font-weight: 600; font-size: 14px; }
+.cv-empty .cv-hint { margin: 0 0 6px; }
+.cv a.btn { text-decoration: none; }
+.cv-import[hidden] { display: none; }
+.cv-rocket-steps { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.cv-rocket-steps li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

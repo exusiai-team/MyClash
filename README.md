@@ -1,6 +1,6 @@
 # MyClash 订阅合并
 
-把多个机场订阅合并成**一个**订阅链接（节点并集），并直接套用 [AIsouler/MyClash](https://github.com/AIsouler/MyClash) 覆写脚本，客户端导入就能用。
+把多个机场订阅合并成**一个**订阅链接（节点并集），服务端按客户端生成完整配置（Mihomo YAML / sing-box JSON / 小火箭），分组与规则策略取自 [AIsouler/MyClash](https://github.com/AIsouler/MyClash) 覆写脚本，客户端导入就能用。
 
 - **一键合并**：Worker 地址就是管理页，粘贴多个机场订阅即生成合并链接，流量自动加总
 - **快且稳**：每个机场一份缓存，30 分钟内抓过的直接用；更旧的才连机场，最多等 2.5 秒，等不到就先用旧缓存、背景更新
@@ -9,11 +9,11 @@
 - **倍率标注**：节点统一命名为 `飞云 | 2x | 香港 01`，1 倍不标
 - **去掉重复节点**：除了名称以外设置完全相同的节点只留第一个；「剩余流量」「套餐到期」等信息节点常复制真节点的设置，不参与比较，免得顶掉真节点
 - **节点筛选**：全局「倍率 ≥ X 的节点不导入」，每个机场也可以单独设门槛（跟随全局 / 不限 / 自定义），再逐个勾选要导入的节点（可搜索、全选 / 全不选、Shift 连选）
-- **服务端覆写**：同一个订阅可选精简 / 全量 / 不覆写三种链接，客户端不用再加脚本；分流组按服务测速，HuggingFace 不走「AI」组
+- **服务端生成配置**：同一个订阅可选 Mihomo、sing-box、小火箭、原始订阅或自动识别，客户端不用再加脚本；分流组按服务测速，HuggingFace 不走「AI」组
 - **AI 链式代理**：整个地区组或勾选的机场节点经「AI链式代理」组选的地区中转，「AI」组默认选它们（例如只能经香港中转才连得上的台湾家宽）
 - **实测分组**：每天交给 [best-ip](https://best-ip.silverwolfx.workers.dev) 实测每个节点的落地，按实测结果修正地区组与家宽组；节点名称不改
 - **自动导入**：订阅链接贴进浏览器网址栏、或按客户端的「首页」按钮，就会打开管理页并导入，换设备也能马上管理
-- **多种格式**：mihomo / Clash YAML，以及 base64 的 `ss` / `vmess` / `vless` / `trojan` / `hysteria2`
+- **多种格式**：Mihomo YAML、sing-box JSON（[docs/singbox.md](docs/singbox.md)）、小火箭的 base64 节点链接，以及只合并节点的原始订阅
 
 ```mermaid
 flowchart LR
@@ -38,9 +38,9 @@ KV（`myclash-sub-store`）会自动创建。部署后打开 `https://myclash.<�
 
 > 若提示「请在 Secrets 里直接指定」，再加 `CLOUDFLARE_ACCOUNT_ID` 与 `KV_NAMESPACE_ID`。日志不会印出订阅链接或节点。
 
-**3. 管理页「立即刷新缓存」「立即同步」**（选做）：建 GitHub [Fine-grained token](https://github.com/settings/personal-access-tokens/new)
+**3. 管理页「立即刷新缓存」「更新规则」**（选做）：建 GitHub [Fine-grained token](https://github.com/settings/personal-access-tokens/new)
 （只选本仓库，`Actions: Read and write`），在 Cloudflare 的 myclash → 设置 → 变量和机密，加**密钥** `GITHUB_TOKEN`。
-fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。
+fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。部署后还要做一次规则首发，见下方「规则发布」。
 
 **4. best-ip 实测分组**（选做，需先完成第 2 步）：仓库 **Settings → Secrets → Actions** 新增 `BESTIP_SERVICE_TOKEN`（best-ip 的服务令牌），
 **Variables** 新增 `MYCLASH_URL`（Worker 地址，如 `https://myclash.<账号>.workers.dev`；不设时用 API 令牌查 workers.dev 子域名拼出来，令牌没有这个权限就会失败）。
@@ -48,44 +48,48 @@ fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。
 
 ## 使用
 
-1. 管理页按「生成新的订阅」，粘贴各机场订阅（可批量粘贴）并保存
-2. 在订阅卡片选覆写脚本（精简 / 全量 / 小火箭 / 不覆写），按「复制链接」或「一键导入 Clash」（iPhone 小火箭见下方「iPhone：小火箭」）
-3. 在 Clash Verge Rev / Mihomo Party / FlClash / Bettbox 等 mihomo 客户端加成**远程订阅**并开启自动更新（订阅卡片上的「首页」按钮会打开管理页并自动导入这个订阅）
-4. **关闭客户端的 DNS 覆写**（MyClash 脚本要求）
+1. 打开管理页，在最上方「订阅转换」按三步走：**1 添加来源**（每行一个机场订阅链接，离开输入框后自动遮蔽）→ **2 选择客户端** → **3 预览与导出**（节点数、跳过数、复制链接、下载、一键导入）
+2. 生成过的订阅会收进下方「我的合并订阅」，在那里编辑机场、前缀、节点筛选、AI 链式代理，或换 TOKEN、删除
+3. 在客户端加成**远程订阅**并开启自动更新（订阅卡片上的「首页」按钮会打开管理页并自动导入这个订阅）
+4. **关闭客户端的 DNS 覆写**（完整配置自带 DNS 设置）
 
-**覆写脚本**：本仓库提供 [AIsouler/MyClash](https://github.com/AIsouler/MyClash)（MIT）两个版本的修改版，Worker 输出订阅时直接套用：
+**订阅格式**：同一个 TOKEN，按 `format` 参数输出不同格式。显式的 `format` 优先于 User-Agent；参数非法或互相冲突返回 400。
 
-| 订阅链接 | 来源 | 说明 |
+| 订阅链接 | 输出 | 适用 |
 | --- | --- | --- |
-| `/sub/<TOKEN>?script=lite` | 精简版 `Script.js` | 管理页默认，分流组：Google、NovelAI、AI、Apple、AdBlock（Apple 从全量版搬来，去掉了原版的 Telegram、Steam） |
-| `/sub/<TOKEN>?script=full` | 全量版 `mihomoScript.js` | 另加 Telegram、Steam、YouTube、Netflix、GitHub、Microsoft、TikTok 等 18 个分流组（NovelAI 两版都有） |
-| `/sub/<TOKEN>` | 不覆写 | 只合并节点；可自己在客户端加脚本覆写 `/script.js` 或 `/script-full.js` |
-| `/sub/<TOKEN>` + `/shadowrocket.conf` | 小火箭（iPhone） | 管理页选「小火箭」：订阅只给节点，分流用 `public/shadowrocket.conf`，见下方「iPhone：小火箭」 |
+| `/sub/<TOKEN>?format=mihomo` | Mihomo YAML 完整配置（分组、规则、DNS、TUN） | Clash Verge Rev、Mihomo Party、FlClash、Bettbox 等；分流组：Google、NovelAI、AI、Apple、AdBlock |
+| `/sub/<TOKEN>?format=singbox` | sing-box JSON 完整配置（目标版本见 `config/engines.json`） | sing-box 官方客户端（SFA / SFI / SFM）；转换规则与限制见 [docs/singbox.md](docs/singbox.md) |
+| `/sub/<TOKEN>?format=shadowrocket` | 小火箭的 base64 节点链接 | iPhone 小火箭，分流另导入 `/shadowrocket.conf`，见下方「iPhone：小火箭」 |
+| `/sub/<TOKEN>?format=raw` | 只合并节点的 YAML | 想在客户端自己加脚本覆写（`/script.js`）时用 |
+| `/sub/<TOKEN>?format=auto` | 按 User-Agent：小火箭 → 小火箭格式，sing-box → JSON，Mihomo / Clash → YAML，其他（含浏览器）→ 原始订阅 | 同一个链接给多种客户端 |
+| `/sub/<TOKEN>`（不带参数） | 与旧版相同：小火箭给小火箭格式，其余给原始订阅 | 已导入的旧链接、best-ip 每天来拿的节点 |
 
-> 用了 `?script=` 的链接，**客户端就不要再加脚本覆写**，否则会覆写两次。
+> 完整配置（Mihomo / sing-box）的链接，**客户端就不要再加脚本覆写**，否则会覆写两次。
+> 旧链接 `?script=lite` 等同 `format=mihomo`；全量版已停用，`?script=full` 也改给 Mihomo 精简配置（回应标头带 `X-MyClash-Migration`），`/script-full.js` 返回 410。
+> 回应标头 `X-MyClash-Source-Nodes` / `X-MyClash-Nodes` / `X-MyClash-Skipped` / `X-MyClash-Filtered` 分别是来源节点、实际输出的机场节点（不含内置直连与链式复制品）、目标客户端不支持而跳过的、按名称过滤（信息节点、重名）的节点数；输出 0 个节点时返回错误，客户端保留上次的配置。
 
-哪些功能来自上游、哪些是本仓库加的，以及完整的 DNS、规则集与规则顺序，见 [FEATURES.md](FEATURES.md)。
+哪些功能来自上游、哪些是本仓库加的，以及完整的 DNS、规则集与规则顺序，见 [FEATURES.md](FEATURES.md)。分组与规则由 `src/core/planner.js` 统一规划，各格式的渲染器（`src/renderers/`）只做写法转换。
 
 相对原版的改动：
 - 分流组用各自服务的测速网址，取自 [Bettbox](https://github.com/appshubcc/Bettbox) 的服务检测（如 Google → `https://www.google.com/generate_204`）。
   AI 改用 `https://api.anthropic.com/v1/models`：Bettbox 的 `/cdn-cgi/trace` 由 Cloudflare 边缘节点直接回应，只测到节点到就近 Cloudflare 的延迟，到不了 Anthropic 源站，地区被封也照样通；`/v1/models` 不带 key 由源站回 401，测的是到源站的整条路径。
   同样的原因，Twitter、Crypto、EHentai 不用 Bettbox 的 `/cdn-cgi/trace`，改用由源站回应的 API（`api.x.com`、`api.coinbase.com/v2/time`、`api.e-hentai.org/api.php`），Meta、PikPak、Patreon 也补上各自 API 的测速网址；NovelAI 用生图 API `https://image.novelai.net/ai/generate-image`（GET 由源站回 405）。
-  Telegram 改用 `https://api.telegram.org/`：Bettbox 的 `http://91.108.56.100/` 不支持 keep-alive，开了 unified-delay 测速常报错且延迟失准；Bettbox 没检测的服务与地区、倍率组用通用测速网址 `https://connectivitycheck.gstatic.com/generate_204`（原版为 Apple 的测速网址），测速间隔从原版的 600 秒改为 300 秒。完整对照见 `scripts/sync-scripts.mjs` 的 `TEST_URLS`
+  Telegram 改用 `https://api.telegram.org/`：Bettbox 的 `http://91.108.56.100/` 不支持 keep-alive，开了 unified-delay 测速常报错且延迟失准；Bettbox 没检测的服务与地区、倍率组用通用测速网址 `https://connectivitycheck.gstatic.com/generate_204`（原版为 Apple 的测速网址），测速间隔从原版的 600 秒改为 300 秒。完整对照见 `src/policies/testing.js` 的 `TEST_URLS`
 - 用 [bett-rules](https://github.com/appshubcc/bett-rules) 的 `huggingface` 规则集把 HuggingFace 从「AI」组分出来，改走「默认代理」
-- 精简版去掉「Telegram」「Steam」分流组，这些流量按其余规则走（一般是「默认代理」）；全量版照旧
-- 新增「NovelAI」分流组（精简、全量都有），排在「AI」前面：bett-rules 没有单独的 novelai 规则集，同步时从「AI」组用的同一份 `category-ai-!cn.list` 挑出 NovelAI 的域名（目前是 `+.novelai.net`）写成规则
+- 去掉原版的「Telegram」「Steam」分流组，这些流量按其余规则走（一般是「默认代理」）；不再提供全量版
+- 新增「NovelAI」分流组，排在「AI」前面：bett-rules 没有单独的 novelai 规则集，从「AI」组用的 `category-ai-!cn.list` 挑出 NovelAI 的域名（目前是 `+.novelai.net`）写成规则（`src/policies/services.js`）
 - 「AI」组默认选「台湾」（原版为「美国」），订阅里没有台湾节点时选「美国」，都没有才由客户端退回第一项
 - 分流组都加上「直连」选项（原版只有 Apple、Steam 等少数几个），AdBlock 除外
 - AI 链式代理：Worker 传入的节点与整组各复制一份，经新增的「AI链式代理」组中转，原节点不动，见下方「AI 链式代理」
 - 「台湾」地区组与「台湾-自动选择」改用 Claude 的测速网址 `https://api.anthropic.com/v1/models`（同「AI」组），按 Claude 的连通性挑节点
 - 「AdBlock」组（默认 `REJECT`）的广告规则集由 bett-rules 的 `category-ads` 换成 [Sukka 的 Reject Base](https://ruleset.skk.moe/Clash/domainset/reject.txt)（约 14 万个域名：广告、跟踪，以及小米反诈 `flash.sec.miui.com`、`fraud-detection.engine.miui.com`、云扫描等）。
-  Sukka 只发布文本清单，同步时用 mihomo 转成 mrs 规则集 `rules/sukka-reject.mrs`（约 1.4 MB，清单原文有 3 MB），放在 `rules` 分支；客户端跟其他规则集一样经 CDN 下载、每天更新，不必重新拉订阅。
+  Sukka 只发布文本清单，规则快照构建时用 mihomo 转成 mrs 规则集 `rules/sukka-reject.mrs`（约 1.4 MB，清单原文有 3 MB），放在 `rules` 分支；客户端跟其他规则集一样经 CDN 下载、每天更新，不必重新拉订阅。
   Sukka 另有 mrs 放不下的关键词、通配、IP 规则（`non_ip/reject`）与 PCDN 清单（`non_ip/reject-no-drop`）：其中的纯域名也并进上面的 mrs，其余放进 classical 规则集 `rules/sukka-reject-classical.txt`（规则带 `no-resolve`）。推送 SDK 清单 `reject-drop` 不取，免得国内 App 收不到通知。
   清单比 `category-ads` 激进，碰到误杀可在 AdBlock 组改选 `PASS`（连同广告规则一起放行）
 - 新增「IPv6」节点组：本机用 IPv6 连节点时用，只看入口，收本机能用 IPv6 连上的节点：server 本身是 IPv6 地址，或 server 的域名有 IPv6 地址（GitHub Actions 每天随实测用阿里 DoH 查，机场域名常按地区给不同地址，所以不带子网与带电信、联通、移动网段各查一次、查得到的视角都有 IPv6 地址才算（只在部分地区有的不算，免得你那边的 DNS 不给 IPv6 地址时连不上），结果存在 `res:<TOKEN>` 的 `ipv6Hosts`）。
   节点落地有没有 IPv6 不管（名称写「(IPv6)」的专线节点多半只有 IPv4 落地，也会进来），所以目标是 IPv6 地址的连接不特地分到这个组，照常按规则走。
   组里的节点设 `ip-version: ipv6`，本机只用 IPv6 连节点，连不上就测速失败、不退回 IPv4；节点名称不变（不改名就复制不了，所以直接设在节点上，它们在其他组里也只用 IPv6）。
-  脚本里的 `ipv6GroupIpVersion` 改成 `'ipv6-prefer'` 就是 IPv6 优先、连不上退回 IPv4。节点同时保留在原地区组，附「IPv6-自动选择」，图标为本仓库仿上游风格画的 `public/icons/IPv6.svg`（上游没有 IPv6 图标），并加进「默认代理」、各分流组与「漏网之鱼」；订阅里没有 IPv6 节点就不生成
+  `src/policies/regions.js` 里 `IPV6_CLASS` 的 `ipVersion` 改成 `'ipv6-prefer'` 就是 IPv6 优先、连不上退回 IPv4。节点同时保留在原地区组，附「IPv6-自动选择」，图标为本仓库仿上游风格画的 `public/icons/IPv6.svg`（上游没有 IPv6 图标），并加进「默认代理」、各分流组与「漏网之鱼」；订阅里没有 IPv6 节点就不生成
 - 「直连」组改用 vivo 的测速网址 `https://wifi.vivo.com.cn/generate_204`（同时有 IPv4 与 IPv6 地址）。通用测速网址 `connectivitycheck.gstatic.com` 在国内 DNS 只有 IPv4 地址，「🇨🇳 直连 | 仅IPv6」解析不到 IPv6 地址，测速会一直超时；默认选「🇨🇳 直连 | IPv6优先」（原版默认「双栈」）
 - 省内存：日志级别 `info` → `warning`（info 会逐条记录连接）；本机 `xray` / `sing-box` 进程（如 v2rayN 的核心）最先直连，不经节点再代理一次。
   Sparkle 会把配置文件里的日志级别强制写成 `info`、启动后再按它自己的设置调整，用 Sparkle 时请在 Sparkle 里设日志级别
@@ -101,8 +105,30 @@ fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。
   - 不选高倍率与「勿跑大流量」节点（`exclude-filter`）：倍率沿用原版「高倍率节点」组的判断，「高倍率节点-自动选择」本身不排除；手动选择组照样列出这些节点
   - 排除后一个节点都不剩的组不加排除条件，免得组变空被 `empty-fallback` 设成 `REJECT`
 
-GitHub Actions 每天（UTC+8 04:00，也可在 Actions 页手动触发「同步上游覆写脚本」）执行 `node scripts/sync-scripts.mjs`（本机执行需要 [mihomo](https://github.com/MetaCubeX/mihomo)，或用 `MIHOMO` 环境变量指定路径），生成 `script.js`、`script-full.js` 与 `rules/` 下的 Sukka 规则集，**只推到 `rules` 分支，不进 `main`**：有变化且测试通过才推送，`rules` 是孤儿分支、每次强制推送成只有一个提交的新历史，仓库不会越长越大。Worker 只由 Cloudflare 的 Git 自动部署（Workers Builds）部署，服务端覆写是打包进去的，部署时 `scripts/build-overrides.mjs` 从 `rules` 分支取最新脚本。脚本有改动时，流程在 `main` 上调用 Workers Builds 的 Deploy Hook（secret `CLOUDFLARE_DEPLOY_HOOK`，在 Worker → 设置 → 构建 → Deploy Hooks 建一个、分支选 `main`；不需要 API 令牌），让 Cloudflare 重新构建；没设就要等下次推送 `main` 才生效。`main` 上改了 `scripts/sync-scripts.mjs` 也会跑这个流程：推送当下先用旧脚本部署，一两分钟后由 Deploy Hook 换成新补丁生成的脚本；规则集只由客户端下载，不用部署。上游改版导致找不到修改位置时脚本会报错、流程失败且不推送，需要手动调整 `scripts/sync-scripts.mjs`。
-管理页「客户端怎么用」下方显示 `rules` 分支最后更新时间（脚本或规则集有变化才会更新）与最近一次同步结果（成功 / 失败 / 同步中，点时间可打开 GitHub 查看），设了 `GITHUB_TOKEN` 时还可按「立即同步」。
+### 规则发布
+
+GitHub Actions「发布规则快照」（`.github/workflows/sync-rules.yml`，每天 UTC+8 04:30，也可手动运行）用 `scripts/build-rules.mjs` 构建规则快照，`scripts/verify-rules.mjs` 校验通过才推到 `rules` 分支（不进 `main`，也不重新部署 Worker：规则只由客户端经 CDN 下载）。快照**只有规则文件，不含任何脚本**：
+
+- `rules/sukka-reject.mrs`、`rules/sukka-reject-classical.txt`：Mihomo 用的 Sukka 规则集，路径与旧版相同，已下发的配置不用改
+- `singbox/<规则源 ID>.srs`：规划里每个规则源一份 sing-box 二进制规则集，内容由同一份 mrs 经 mihomo 解码后转换，与 Mihomo 加载的一致
+- `manifest.json`：每个文件的大小、SHA-256、规则条数与内核版本
+
+发布的防护：上游抓取失败、拿到 HTML 或空内容、条数不够、转换或内核回读不一致、文件消失、条数比上一版突降（阈值见 `scripts/rules/constants.mjs`）任一发生就不推送，线上保持原样；内容没变化不推送；推送用 `--force-with-lease`，期间 `rules` 被改过就失败。每次推送前把线上当前版本存到 `rules-previous` 分支，每次构建的快照另存为 Actions artifact 30 天。CI 下载固定版本的官方 mihomo 与 sing-box（与 `config/engines.json` 一致），版本不符直接失败。
+
+**首发**（第一次部署这个版本时做一次）：
+
+1. 合并到 `main`，等 Cloudflare 部署好 Worker
+2. **Actions → 发布规则快照 → Run workflow**，`action` 选 `publish`；完成后打开 `https://cdn.jsdmirror.com/gh/<你的仓库>@rules/manifest.json` 与任一 `singbox/<ID>.srs` 确认能下载（CDN 可能要几分钟才更新）
+3. 确认后再把 sing-box 链接给客户端用
+
+**首发前的限制**：sing-box 配置里的规则集（`singbox/*.srs`）在首发前不存在，sing-box 客户端下载不到规则集会报错、无法启动（已有缓存的除外）；Mihomo 与小火箭不受影响（Mihomo 的 Sukka 路径不变，其余规则集来自 bett-rules）。另外首发会把旧 `rules` 分支上的 `script.js`、`script-full.js` 换掉：客户端若直接引用 `…@rules/script.js`，请改用 Worker 的 `/script.js`（本地由 `scripts/build-standalone.mjs` 从 `src/standalone/mihomo.js` 打包）。
+
+**回滚**：
+
+- 规则：**Actions → 发布规则快照 → Run workflow**，`action` 选 `restore`，把 `rules` 与 `rules-previous` 对调（新格式快照先做结构校验；首发后的上一版是旧格式，没有 `singbox/`，会直接恢复并给出警告，此时 sing-box 规则集又会缺失）；再运行一次就换回来
+- Worker：Cloudflare → Workers → myclash → 部署，回滚到上一版；KV 的订阅记录格式没变，新旧版本可以互相回滚
+
+管理页「客户端怎么用」下方显示规则最后一次更新（`rules` 分支 `manifest.json` 的提交）与最近一次执行结果（成功 / 失败 / 执行中，点时间可打开 GitHub 查看），设了 `GITHUB_TOKEN` 时还可按「更新规则」。在本机（`localhost` / `127.0.0.1`）打开的管理页不读这项状态，也不显示触发线上任务的按钮。
 
 **节点前缀**：区分不同机场。
 
@@ -125,7 +151,7 @@ GitHub Actions 每天（UTC+8 04:00，也可在 Actions 页手动触发「同步
 「选择节点」逐个勾选，保存的是**不导入**的节点（按机场原本的节点名称，不受前缀与倍率标注影响），所以机场新增的节点默认导入；机场改了节点名称，就要重新取消勾选。
 被排除的节点若是别的节点的 `dialer-proxy`，依赖它的节点也一并去掉；某个机场的节点全被排除时，它的流量与到期日不计入。
 
-**AI 链式代理**（编辑页第 4 区，选填，只对 `?script=lite|full` 的链接生效）：让 Claude 等 AI 服务看到的是落地节点（例如台湾家宽）的 IP，而不是多人共用、常换的机场 IP；有些家宽节点也只能经中转才连得上。
+**AI 链式代理**（编辑页第 4 区，选填，只对 Mihomo / sing-box 配置生效）：让 Claude 等 AI 服务看到的是落地节点（例如台湾家宽）的 IP，而不是多人共用、常换的机场 IP；有些家宽节点也只能经中转才连得上。
 
 ```
 AI（默认选「台湾-链式」）
@@ -143,31 +169,31 @@ AI链式代理（默认选香港）
   复制一份后原节点照常留在所有组里直接连接（台湾家宽也在家宽节点组），复制品只在「<地区>-链式」组与「AI」组，「AI链式代理」组连不到它们，不会绕回
 - 「AI链式代理」默认选香港，客户端里改选后会记住
 - 落地节点断了不会自动退回机场节点（悄悄换掉出口 IP 就失去意义），请在 AI 组手动改选
-- 选择存在 KV 的订阅记录里，不进公开的 `/script.js`；Worker 给勾选的节点加 `myclash-ai-chain` 标记、把整组放在 `config['myclash-ai-chain-groups']` 传给覆写脚本，输出的配置不会带着它们
+- 选择存在 KV 的订阅记录里，不进公开的 `/script.js`；Worker 给勾选的节点加 `myclash-ai-chain` 标记、把整组放在 `config['myclash-ai-chain-groups']` 交给公共规划，输出的配置不会带着它们。sing-box 用出站的 `detour` 实现同样的中转
 
-**best-ip 实测分组**（部署第 4 步，只对 `?script=lite|full` 的链接生效）：节点名称写的地区、「家宽」常与实际落地不符。
+**best-ip 实测分组**（部署第 4 步，只对 Mihomo / sing-box 配置生效）：节点名称写的地区、「家宽」常与实际落地不符。
 GitHub Actions 每天（UTC+8 03:47，在代抓缓存之后）把每个合并订阅不覆写的节点内联交给 best-ip 的 `/api/v1/classify` 实测
 （不交出带 TOKEN 的订阅链接），一个订阅扫完再交下一个；节点设置没变、20 小时内测过的直接复用，不重测。
 结果只留测到落地 IP 的节点与分组用得到的字段（落地国家、usage_type、原生、健康分、风险、AI 可用性），写进 KV 的 `res:<TOKEN>`，保留 7 天；
-扫描失败时改用 best-ip 上这个订阅最近一次成功的结果。Worker 套用覆写脚本前按节点名称（逐字一致）对上结果，对不上的再按节点指纹（`type|server|port|uuid 或 password` 的 SHA-256 前 16 位，机场改名也认得），给节点挂 `_bestip` 标签，输出的配置不会带着它：
+扫描失败时改用 best-ip 上这个订阅最近一次成功的结果。Worker 生成配置前按节点名称（逐字一致）对上结果，对不上的再按节点指纹（`type|server|port|uuid 或 password` 的 SHA-256 前 16 位，机场改名也认得），给节点挂 `_bestip` 标签，输出的配置不会带着它：
 
 - 地区组：实测落地国家与名称推断的地区不同时以实测为准（名称写香港、实测落地日本的节点放进「日本」）；落在五个地区以外的归到「其他节点」
 - 家宽节点组：名称命中，或实测为住宅（`residential`）、移动网络（`mobile`）；名称写了家宽但实测是机房（`hosting`）的拿掉
-- 没有标签的节点（还没扫过、没测到落地 IP、客户端自己套 `/script.js`）照旧只看名称；三条规则可在脚本开头的 `bestIpOptions` 关掉
+- 没有标签的节点（还没扫过、没测到落地 IP、客户端自己套 `/script.js`）照旧只看名称；三条规则可在 `src/core/bestip.js` 的 `BESTIP_OPTIONS` 关掉
 - 配置开头注释 `# best-ip 实测：N / M 个节点按实测标签分组（扫描完成于 …）`；换 TOKEN 时标签跟着搬，删除订阅时一起删
 
 ## iPhone：小火箭
 
 小火箭（Shadowrocket）读不了 mihomo 的 `.mrs` 规则集，也不执行覆写脚本，所以节点和分流分开导入：
 
-- **节点**：`/sub/<TOKEN>`（不带 `?script=`）加为小火箭的订阅，Worker 照样合并机场、屏蔽到期的机场。
+- **节点**：`/sub/<TOKEN>?format=shadowrocket`（不带参数的旧链接也行，Worker 认得小火箭的 User-Agent）加为小火箭的订阅，Worker 照样合并机场、屏蔽到期的机场。
   Worker 认出小火箭的 User-Agent 时，改给小火箭自己的节点链接（base64 的 URI 列表，写法照 Xboard 给小火箭的订阅，`src/rocket.js`），
   不给 mihomo YAML：小火箭读 YAML 的解析器读不到 `reality-opts`、`client-fingerprint` 等字段时，节点能导入却连不上。
   不加 Xboard 默认的 `tfo=1`（蜂窝网络常丢 TFO 包）。订阅上的 `STATUS=` 行显示合并后的流量与到期日；WireGuard 等小火箭链接写不出的节点略过
-- **分流**：`/shadowrocket.conf`（即 `public/shadowrocket.conf`），对标精简版：默认代理、自动选择、手动选择，香港 / 日本 / 美国 / 新加坡 / 台湾地区组（按节点名称归组，正则同精简版；同精简版分两层：「<地区>」默认选「<地区>-自动选择」测速挑最快的；
+- **分流**：`/shadowrocket.conf`（由 `src/renderers/shadowrocket/` 从公共策略生成，`public/shadowrocket.conf` 不进 git），对标 Mihomo 配置：默认代理、自动选择、手动选择，香港 / 日本 / 美国 / 新加坡 / 台湾地区组（按节点名称归组，正则同 Mihomo 配置；同样分两层：「<地区>」默认选「<地区>-自动选择」测速挑最快的；
   要固定用某个节点，在「<地区>」里选「<地区>-节点」再点节点，重连 VPN 不会被测速结果改掉。
   节点另放「<地区>-节点」组，是因为小火箭在同一行混写正则与手写策略时只显示正则筛出的节点，「<地区>-自动选择」会丢，变成固定用第一个节点），
-  Google、AI、Apple（都可选 `DIRECT`）、AdBlock（默认 `REJECT`）与漏网之鱼，测速网址同精简版。
+  Google、AI、Apple（都可选 `DIRECT`）、AdBlock（默认 `REJECT`，可改选 `DIRECT` 关闭）与漏网之鱼，测速网址同 Mihomo 配置。
   AI 默认选「台湾」，**订阅里没有台湾节点时手动改选「美国」**（第二项）。不用 fallback 组自动切换：小火箭手册不建议在 fallback / url-test 组里套其他分组。
   DNS 用阿里、腾讯 DoH，失败或超过 2 秒才用系统 DNS（原本只用系统 DNS）。
   AI 规则排在 Google 前面（不然 Gemini 会被 Google 规则抢走、走香港）；Apple 默认走代理。
@@ -177,12 +203,12 @@ GitHub Actions 每天（UTC+8 03:47，在代抓缓存之后）把每个合并订
   与精简版的 bett-rules 不完全相同：没有 HuggingFace 分流，广告只用 blackmatrix7 的 AdvertisingLite，国内用 blackmatrix7 的 China（规则加约 3700 个域名）、`DOMAIN-SUFFIX,cn` 与 `GEOIP,CN` 判断直连。
   先按域名判断，不在表里的才走 `GEOIP`，少在本地解析
 
-这份配置手写，不跟上游同步；精简版的分流组有变化时要手动对照修改。
+地区正则、测速网址与组的顺序取自公共策略（`src/policies/`），跟 Mihomo 配置同步变化；小火箭专属的部分（`[General]`、规则集、测速间隔）在 `src/renderers/shadowrocket/index.js`。
 
 ### 从头设置
 
 1. 用非中国区的 Apple ID 在 App Store 购买安装 Shadowrocket
-2. iPhone 的 Safari 打开管理页，导入你的订阅（粘贴 TOKEN 或订阅链接），订阅卡片的覆写脚本选「**小火箭**」
+2. iPhone 的 Safari 打开管理页，导入你的订阅（粘贴 TOKEN 或订阅链接），订阅卡片的客户端选「**小火箭**」（或在「订阅转换」第 2 步选小火箭，结果区按两步导入）
 3. 按「**导入节点到小火箭**」，跳到小火箭后确认添加订阅。
    也可以手动添加：复制订阅链接，在小火箭首页按右上角「+」，类型选 `Subscribe`，URL 贴上订阅链接后保存
 4. 回到管理页，按「**导入分流配置**」，跳到小火箭后在「配置」页点 `shadowrocket.conf` →「使用配置」。
@@ -292,7 +318,8 @@ LocalSend 先用 UDP 组播（`224.0.0.167:53317`）广播自己，收到的一�
 | --- | --- | --- |
 | 代抓订阅缓存 | 每 24 小时，或管理页触发 | `.github/workflows/refresh-cache.yml` |
 | best-ip 实测节点 | 每天 UTC+8 03:47 | `.github/workflows/classify.yml`，没设 `BESTIP_SERVICE_TOKEN` 就跳过 |
-| 测试 | PR 与 `main` 有更新时（只改文档不跑） | 单元测试 + `wrangler deploy --dry-run` |
+| 测试 | PR 与 `main` 有更新时（只改文档不跑） | `npm run check`：单元测试 + `wrangler deploy --dry-run` |
+| 发布规则快照 | 每天 UTC+8 04:30，或手动 | `.github/workflows/sync-rules.yml`，见上方「规则发布」 |
 | 依赖更新 | 每月 1 号 | Dependabot 合成一个 PR，测试通过后自动合并 |
 | 部署 | `main` 有更新时 | Cloudflare 自动重新部署 |
 
@@ -300,37 +327,60 @@ LocalSend 先用 UDP 组播（`224.0.0.167:53317`）广播自己，收到的一�
 
 ```bash
 npm install
-npm test            # 单元测试
-npx wrangler dev    # 本机运行（含本机 KV）
+npm test                 # 单元测试（先由 scripts/build-standalone.mjs 生成 public/script.js 与 public/shadowrocket.conf）
+npm run check            # 单元测试 + wrangler deploy --dry-run
+npm run preview:local    # 本机预览，见下方
+MIHOMO=<mihomo 路径> SING_BOX=<sing-box 路径> npm run verify:config   # 用真实内核检查生成的配置
+MIHOMO=… SING_BOX=… npm run build:rules -- --out rules-out           # 本机构建规则快照
+MIHOMO=… SING_BOX=… npm run verify:rules -- rules-out                # 校验规则快照
 ```
+
+设了 `MIHOMO`、`SING_BOX`（版本须与 `config/engines.json` 一致）时，`npm test` 还会跑需要内核的测试（sing-box check 与无特权冷启动、规则构建）；没设就跳过这些测试。`verify:config` 走完整的 Worker 流程（本机模拟订阅 → 合并 → best-ip 标签 → AI 链式），对生成的 Mihomo 配置跑 `mihomo -t`、sing-box 配置跑 `sing-box check`；没设或版本不符的内核标为「未验证」并以非零退出。
+
+**本机预览**：`npm run preview:local` 在 `http://127.0.0.1:8790/demo.yaml` 提供脱敏的示例订阅源，并用 wrangler dev 的本地模式在 `http://127.0.0.1:8787/`（被占用就往后找）跑真实的 Worker 与管理页：
+
+- KV 放在临时目录，退出即删，不碰 `.wrangler/state` 与线上 KV；不读 `.dev.vars` / `.env`，`GITHUB_REPO`、`GITHUB_TOKEN` 置空，不会查询 GitHub 或触发 Actions
+- 管理页「订阅转换」第 1 步在本机页面多一个「使用示例」，填入示例源；示例节点只用来验证格式转换，不能联网。也可以粘贴自己的订阅，由本机 Worker 去抓，只存在这次预览的临时 KV
+- 终端输出会把 TOKEN 与网址打码；加 `-- --check` 启动后自检（静态资源 + 示例转换成 YAML / JSON / 小火箭）后退出
+- sing-box 配置引用的 `singbox/*.srs` 来自线上 `rules` 分支，首发前本机生成的 sing-box 配置同样下载不到规则集（见「规则发布」）
 
 | 路径 | 说明 |
 | --- | --- |
-| `GET /sub/<TOKEN>` | 合并后的订阅（mihomo YAML）；`?script=lite` / `?script=full` 在服务端套用覆写脚本；浏览器网址栏打开时跳到管理页 `/#import=<TOKEN>` 自动导入 |
-| `GET /script.js`、`/script-full.js` | 修改版 MyClash 覆写脚本（精简 / 全量，静态文件） |
-| `POST /api/subs` | 添加：`{ name, prefixMode: "name"\|"index"\|"none", rateTag: true, excludeRate: 2 \| null, sources: [{ name, url, exclude: ["原本的节点名称"], excludeRate?: 3 | null }] }`（全局 `excludeRate`：倍率 ≥ 这个值的节点不导入；机场的 `excludeRate`：没有这个键就跟随全局，`null` 为不限；`exclude`：这个机场不导入的节点） |
+| `GET /sub/<TOKEN>` | 合并后的订阅；`?format=mihomo\|singbox\|shadowrocket\|raw\|auto` 见上方「订阅格式」（旧参数 `?script=lite\|full` 当作 `format=mihomo`）；浏览器网址栏打开时跳到管理页 `/#import=<TOKEN>&format=…` 自动导入 |
+| `GET /script.js` | Mihomo 覆写脚本（静态文件，由 `src/standalone/mihomo.js` 打包，与服务端用同一套规划） |
+| `GET /script-full.js` | 410：全量版已停用 |
+| `GET /shadowrocket.conf` | 小火箭分流配置（静态文件） |
+| `GET /api/meta` | 管理页公共选项：`{ formats, chainRegions, engines }`（`engines` 是生成配置对照的内核版本，不代表已在客户端实测） |
+| `POST /api/subs` | 添加：`{ name, prefixMode: "name"\|"index"\|"none", rateTag: true, excludeRate: 2 \| null, aiChainGroups: ["台湾"], sources: [{ name, url, exclude: ["原本的节点名称"], excludeRate?: 3 \| null, aiChain: ["原本的节点名称"] }] }`（全局 `excludeRate`：倍率 ≥ 这个值的节点不导入；机场的 `excludeRate`：没有这个键就跟随全局，`null` 为不限；`exclude`：这个机场不导入的节点） |
 | `POST /api/subs/lookup` | 一次查多个 TOKEN：`{ tokens: [...] }`（最多 50 个，查不到的不返回） |
 | `GET` / `PUT` / `DELETE /api/subs/<TOKEN>` | 查找、编辑、删除 |
-| `GET /api/subs/<TOKEN>/sources` | 每个机场的状态与原本的节点（未筛选），跟合并订阅用同一份缓存；`?refresh=1` 不用新鲜缓存、重新连机场：`{ checkedAt, sources: [{ url, name, error, directError, cachedAt, fetchedAt, info: { upload, download, total, expire }, blocked: null | "expired" | "exhausted", nodes: [{ name, rate }] }] }`；`cachedAt` 有值表示这次连机场失败或太慢、用的是旧缓存，`rate` 为 null 表示没标倍率 |
+| `GET /api/subs/<TOKEN>/sources` | 每个机场的状态与原本的节点（未筛选），跟合并订阅用同一份缓存；`?refresh=1` 不用新鲜缓存、重新连机场：`{ checkedAt, chainRegions, sources: [{ url, name, error, directError, cachedAt, fetchedAt, info: { upload, download, total, expire }, blocked: null \| "expired" \| "exhausted", nodes: [{ name, rate, regions }] }] }`；`cachedAt` 有值表示这次连机场失败或太慢、用的是旧缓存，`rate` 为 null 表示没标倍率 |
 | `POST /api/subs/<TOKEN>/rotate` | 换新 TOKEN |
 | `POST /api/subs/<TOKEN>/refresh` | 触发代抓缓存（需 `GITHUB_TOKEN`，1 分钟限一次） |
-| `GET /api/scripts` | 覆写脚本同步状态：`{ run: { status, conclusion, event, createdAt, url } \| null, updated: { at, message, url } \| null, canTrigger }`（「同步上游覆写脚本」最近一次执行，与 `rules` 分支最后一次更新的提交；在 KV 存 5 分钟） |
-| `POST /api/subs/<TOKEN>/sync-scripts` | 触发「同步上游覆写脚本」（需 `GITHUB_TOKEN`，10 分钟限一次） |
+| `GET /api/rules` | 规则发布状态：`{ run: { status, conclusion, event, createdAt, url } \| null, updated: { at, message, url } \| null, canTrigger }`（「发布规则快照」最近一次执行，与 `rules` 分支 `manifest.json` 最后一次更新的提交；只读 GitHub API，不触发 Actions；在 KV 存 5 分钟；没设 `GITHUB_REPO` 时返回 501） |
+| `POST /api/subs/<TOKEN>/sync-rules` | 触发「发布规则快照」（需 `GITHUB_TOKEN`，10 分钟限一次） |
 
 | 文件 | 说明 |
 | --- | --- |
 | `src/worker.js` | 路由、订阅输出、管理 API |
+| `src/clients/detect.js` | `format` / `script` 参数与 User-Agent → 输出格式 |
+| `src/core/` | 公共规划：节点过滤与命名、分组、AI 链式、best-ip、hosts、规划自检（`planner.js` 的 `createPlan`） |
+| `src/policies/` | 策略数据：地区正则、分流组、规则顺序、规则源、测速网址、DNS |
+| `src/renderers/mihomo/`、`src/renderers/singbox/`、`src/renderers/shadowrocket/` | 各格式的渲染器（sing-box 见 [docs/singbox.md](docs/singbox.md)） |
+| `src/standalone/mihomo.js` | 独立覆写脚本的入口（打包成 `/script.js`） |
 | `src/parse.js` | 订阅解析、倍率提取、流量与到期日、合并、YAML 输出 |
+| `src/rocket.js` | 小火箭的节点链接 |
 | `src/cache.js` | 代抓缓存的 KV 键名 |
 | `src/bestip.js` | best-ip 实测标签：KV 键名、节点指纹、结果精简与挂标签 |
+| `config/engines.json` | 生成配置对照的 Mihomo / sing-box 版本 |
+| `public/index.html` | 管理页；`public/converter.js`、`public/converter.css` 是首页的「订阅转换」 |
+| `public/script.js`、`public/shadowrocket.conf` | 生成物（不进 git），由 `scripts/build-standalone.mjs` 离线生成，`npm test` 与 wrangler 构建前自动执行 |
+| `scripts/build-rules.mjs`、`scripts/verify-rules.mjs`、`scripts/rules/` | 构建与校验规则快照（`rules` 分支的内容） |
+| `scripts/verify-config.mjs` | 用真实内核检查生成的配置 |
+| `scripts/local-preview.mjs` | 本机预览 |
 | `scripts/refresh-cache.mjs` | GitHub Actions 代抓脚本 |
 | `scripts/classify.mjs` | GitHub Actions 交 best-ip 实测、写 `res:<TOKEN>`（接口见 `docs/bestip-interface.md`） |
 | `scripts/cloudflare.mjs` | 上面两个脚本共用的 Cloudflare KV API |
-| `public/index.html` | 管理页 |
-| `public/script.js`、`public/script-full.js` | 修改版 MyClash 覆写脚本（不进 git，部署 / 测试前由 `scripts/build-overrides.mjs` 从 `rules` 分支取来；`rules` 分支上叫 `script.js`、`script-full.js`，由 `scripts/sync-scripts.mjs` 生成） |
-| `rules` 分支的 `rules/sukka-reject.mrs`、`rules/sukka-reject-classical.txt` | Sukka Reject Base 规则集（由 `scripts/sync-scripts.mjs` 生成，不在 `main` 上） |
-| `scripts/sync-scripts.mjs` | 从上游同步覆写脚本并套用改动 （`.github/workflows/sync-scripts.yml` 每天自动执行） |
-| `scripts/build-overrides.mjs` | 部署 / 测试前从 `rules` 分支取最新覆写脚本放进 `public/`，再包成 ES module（`src/overrides/`，都不进 git），给服务端覆写用；本机没网时沿用 `public/` 里已有的文件，设 `GENERATED_DIR` 可改用本机目录 |
 
 提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/zh-hans/v1.0.0/)。
 

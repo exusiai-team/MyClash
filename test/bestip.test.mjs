@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
 import { BESTIP_KEY, IPV6_ENTRY_KEY, attachTags, compactResult, fingerprint, ipv6Hosts, markIpv6Entry } from '../src/bestip.js';
-import { addBestIp } from '../scripts/sync-scripts.mjs';
+import generateMihomo from '../src/renderers/mihomo/index.js';
 
 test('fingerprint：跟 best-ip 的参考值一致，缺的字段当空串，uuid 优先于 password', async () => {
   assert.equal(await fingerprint({ type: 'ss', server: '8.8.8.8', port: 8388, password: 'pw' }), '55303f6a971a8366');
@@ -66,70 +64,60 @@ test('attachTags：名称优先，指纹只用唯一的，不改原本的节点�
 
 const node = (name, i, tag) => ({ name, type: 'ss', server: `n${i}.example`, port: 1, cipher: 'aes-128-gcm', password: 'x', ...(tag && { [BESTIP_KEY]: tag }) });
 
-function run(file, proxies) {
-  const ctx = vm.createContext({ console, structuredClone, URL });
-  vm.runInContext(fs.readFileSync(new URL(`../public/${file}`, import.meta.url), 'utf8'), ctx);
-  const out = vm.runInContext('main', ctx)({ proxies });
+function run(proxies) {
+  const out = generateMihomo({ proxies });
   return { out, groups: new Map(out['proxy-groups'].map((g) => [g.name, g.proxies])) };
 }
 
-for (const file of ['script.js', 'script-full.js']) {
-  test(`覆写脚本 public/${file}：按 best-ip 实测标签修正地区与家宽，不生成原生IP、AI实测可用组`, () => {
-    const t = (country_code, usage_type, native = null, ai = {}) => ({ country_code, usage_type, native, ai });
-    const { out, groups } = run(file, [
-      node('🇺🇸 美国 01', 0),
-      node('🇭🇰 香港 01', 1, t('HK', 'mobile', true, { openai: 'ok', claude: 'unknown' })),
-      node('🇭🇰 香港 02', 2, t('KR', 'business', false, { openai: 'blocked' })),
-      node('🇯🇵 日本 家宽 01', 3, t('JP', 'hosting', null, { openai: 'unknown' })),
-      node('🇯🇵 日本 家宽 02', 4),
-      node('🇸🇬 新加坡 01', 5, t(null, null)),
-    ]);
-    assert.ok(!out.proxies.some((p) => BESTIP_KEY in p));
-    const members = (name) => [...(groups.get(name) ?? [])].slice(1);
-    // 落地韩国的「香港 02」归到其他节点；实测国家缺的新加坡照名称
-    assert.deepEqual(members('香港'), ['🇭🇰 香港 01']);
-    assert.deepEqual(members('其他节点'), ['🇭🇰 香港 02']);
-    assert.deepEqual(members('新加坡'), ['🇸🇬 新加坡 01']);
-    // 家宽：移动网络算，名称写家宽但实测机房的拿掉，没标签的照名称
-    assert.deepEqual(members('家宽节点'), ['🇭🇰 香港 01', '🇯🇵 日本 家宽 02']);
-    // 不生成「原生IP」「AI实测可用」组
-    assert.ok(!groups.has('原生IP') && !groups.has('AI实测可用'));
+test(`Mihomo：按 best-ip 实测标签修正地区与家宽，不生成原生IP、AI实测可用组`, () => {
+  const t = (country_code, usage_type, native = null, ai = {}) => ({ country_code, usage_type, native, ai });
+  const { out, groups } = run([
+    node('🇺🇸 美国 01', 0),
+    node('🇭🇰 香港 01', 1, t('HK', 'mobile', true, { openai: 'ok', claude: 'unknown' })),
+    node('🇭🇰 香港 02', 2, t('KR', 'business', false, { openai: 'blocked' })),
+    node('🇯🇵 日本 家宽 01', 3, t('JP', 'hosting', null, { openai: 'unknown' })),
+    node('🇯🇵 日本 家宽 02', 4),
+    node('🇸🇬 新加坡 01', 5, t(null, null)),
+  ]);
+  assert.ok(!out.proxies.some((p) => BESTIP_KEY in p));
+  const members = (name) => [...(groups.get(name) ?? [])].slice(1);
+  // 落地韩国的「香港 02」归到其他节点；实测国家缺的新加坡照名称
+  assert.deepEqual(members('香港'), ['🇭🇰 香港 01']);
+  assert.deepEqual(members('其他节点'), ['🇭🇰 香港 02']);
+  assert.deepEqual(members('新加坡'), ['🇸🇬 新加坡 01']);
+  // 家宽：移动网络算，名称写家宽但实测机房的拿掉，没标签的照名称
+  assert.deepEqual(members('家宽节点'), ['🇭🇰 香港 01', '🇯🇵 日本 家宽 02']);
+  // 不生成「原生IP」「AI实测可用」组
+  assert.ok(!groups.has('原生IP') && !groups.has('AI实测可用'));
 
-    // 没有任何标签时跟原本一样
-    const plain = run(file, [node('🇭🇰 香港 02', 2), node('🇯🇵 日本 家宽 01', 3)]).groups;
-    assert.deepEqual([...plain.get('香港')].slice(1), ['🇭🇰 香港 02']);
-    assert.deepEqual([...plain.get('家宽节点')].slice(1), ['🇯🇵 日本 家宽 01']);
-  });
-}
-
-test('addBestIp：上游改版找不到修改位置时报错', () => {
-  assert.throws(() => addBestIp('function main() {}'), /上游脚本可能改版/);
+  // 没有任何标签时跟原本一样
+  const plain = run([node('🇭🇰 香港 02', 2), node('🇯🇵 日本 家宽 01', 3)]).groups;
+  assert.deepEqual([...plain.get('香港')].slice(1), ['🇭🇰 香港 02']);
+  assert.deepEqual([...plain.get('家宽节点')].slice(1), ['🇯🇵 日本 家宽 01']);
 });
 
-for (const file of ['script.js', 'script-full.js']) {
-  test(`覆写脚本 public/${file}：IPv6 组只看本机能不能用 IPv6 连上节点，不管落地有没有 IPv6`, () => {
-    const t = (exit_ipv6) => ({ country_code: 'JP', usage_type: 'hosting', native: false, ai: {}, exit_ipv6 });
-    const entry = { 'myclash-ipv6-entry': true };
-    const { out, groups } = run(file, [
-      { ...node('🇯🇵 日本 01', 0, t('2001:db8::1')), ...entry },
-      // 实测带得出 IPv6，但本机连不了 IPv6（域名没有 IPv6 地址）：不算
-      node('🇯🇵 日本 03', 4, t('2001:db8::3')),
-      // 实测带不出 IPv6，但本机能用 IPv6 连上：算
-      { ...node('🇯🇵 日本 IPv6', 1, t(null)), ...entry },
-      // server 本身是 IPv6 地址：算
-      { ...node('🇯🇵 日本 v6', 2), server: '2001:db8::2' },
-      // 名称写了 IPv6，本机连不了 IPv6：不算
-      node('🇯🇵 日本 02 IPv6', 3),
-    ]);
-    const want = ['🇯🇵 日本 01', '🇯🇵 日本 IPv6', '🇯🇵 日本 v6'];
-    assert.deepEqual([...groups.get('IPv6')].slice(1), want);
-    assert.deepEqual([...out.proxies].filter((p) => p.type !== 'direct' && p['ip-version'] === 'ipv6').map((p) => p.name), want);
-    // 不把目标是 IPv6 地址的连接分到这个组
-    assert.ok(!out.rules.some((r) => r.startsWith('IP-CIDR6,::/0')));
-    const none = run(file, [node('🇯🇵 日本 02', 3, t(null))]).out;
-    assert.ok(!none['proxy-groups'].some((g) => g.name === 'IPv6'));
-  });
-}
+test(`Mihomo：IPv6 组只看本机能不能用 IPv6 连上节点，不管落地有没有 IPv6`, () => {
+  const t = (exit_ipv6) => ({ country_code: 'JP', usage_type: 'hosting', native: false, ai: {}, exit_ipv6 });
+  const entry = { 'myclash-ipv6-entry': true };
+  const { out, groups } = run([
+    { ...node('🇯🇵 日本 01', 0, t('2001:db8::1')), ...entry },
+    // 实测带得出 IPv6，但本机连不了 IPv6（域名没有 IPv6 地址）：不算
+    node('🇯🇵 日本 03', 4, t('2001:db8::3')),
+    // 实测带不出 IPv6，但本机能用 IPv6 连上：算
+    { ...node('🇯🇵 日本 IPv6', 1, t(null)), ...entry },
+    // server 本身是 IPv6 地址：算
+    { ...node('🇯🇵 日本 v6', 2), server: '2001:db8::2' },
+    // 名称写了 IPv6，本机连不了 IPv6：不算
+    node('🇯🇵 日本 02 IPv6', 3),
+  ]);
+  const want = ['🇯🇵 日本 01', '🇯🇵 日本 IPv6', '🇯🇵 日本 v6'];
+  assert.deepEqual([...groups.get('IPv6')].slice(1), want);
+  assert.deepEqual([...out.proxies].filter((p) => p.type !== 'direct' && p['ip-version'] === 'ipv6').map((p) => p.name), want);
+  // 不把目标是 IPv6 地址的连接分到这个组
+  assert.ok(!out.rules.some((r) => r.startsWith('IP-CIDR6,::/0')));
+  const none = run([node('🇯🇵 日本 02', 3, t(null))]).out;
+  assert.ok(!none['proxy-groups'].some((g) => g.name === 'IPv6'));
+});
 
 test('ipv6Hosts / markIpv6Entry：只查域名、去重，查到 AAAA 的打标记', async () => {
   const asked = [];

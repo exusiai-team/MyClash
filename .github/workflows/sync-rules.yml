@@ -1,0 +1,141 @@
+name: 发布规则快照
+
+# 定时或手动构建规则快照（scripts/build-rules.mjs）并发布到 rules 分支。快照只有规则文件，不含任何脚本：
+#   rules/sukka-reject.mrs、rules/sukka-reject-classical.txt（Mihomo，原路径不变）
+#   singbox/<provider ID>.srs（每个实际规则 provider 一份）
+#   manifest.json（每个文件的大小、SHA-256、条数）
+# 发布前用 scripts/verify-rules.mjs 校验（内核回读 + 跟线上上一版比数量），任何一步失败都不推送，线上保持原样：
+#   上游抓取失败或 4xx/5xx、内容为空、拿到 HTML、条数不够、转换失败、回读不一致、文件或 provider 消失、条数突降
+# 内容没变化（manifest 与文件集合都相同）就不推送。
+# 每次推送前把线上当前版本存到 rules-previous 分支；手动运行选 restore 即可把两者对调，回到上一版（再选一次就换回来）。
+# 推送用 --force-with-lease：期间 rules 分支被别人改过就失败，不会盖掉别人的结果；同一时间只跑一个（concurrency 排队）。
+# 不部署 Worker：规则只由客户端经 CDN 下载。上游改版导致失败时 GitHub 会发邮件通知。
+on:
+  schedule:
+    - cron: '30 20 * * *' # 每天 UTC 20:30（UTC+8 04:30）
+  workflow_dispatch:
+    inputs:
+      action:
+        description: publish：构建并发布；restore：rules 与 rules-previous 对调（回到上一版）
+        type: choice
+        options: [publish, restore]
+        default: publish
+      allow_drop:
+        description: 条数突降或文件消失时仍然发布（确认是上游正常删减才勾）
+        type: boolean
+        default: false
+
+concurrency:
+  group: sync-rules
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  # 与 scripts/rules/constants.mjs 一致；构建与校验会核对版本，不一致直接失败
+  MIHOMO_VERSION: v1.19.34
+  SING_BOX_VERSION: 1.15.0-alpha.18
+
+jobs:
+  publish:
+    if: github.event_name == 'schedule' || inputs.action == 'publish'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: 下载 mihomo 与 sing-box 官方二进制（固定版本）
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/mihomo-linux-amd64-${MIHOMO_VERSION}.gz" | gunzip > "$RUNNER_TEMP/mihomo"
+          curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/sing-box-${SING_BOX_VERSION}-linux-amd64.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/sing-box-${SING_BOX_VERSION}-linux-amd64/sing-box" "$RUNNER_TEMP/sing-box"
+          chmod +x "$RUNNER_TEMP/mihomo" "$RUNNER_TEMP/sing-box"
+          "$RUNNER_TEMP/mihomo" -v
+          "$RUNNER_TEMP/sing-box" version
+          echo "MIHOMO=$RUNNER_TEMP/mihomo" >> "$GITHUB_ENV"
+          echo "SING_BOX=$RUNNER_TEMP/sing-box" >> "$GITHUB_ENV"
+      # 线上当前版本：记下提交号（推送时做 lease），内容取到 rules-old/ 供比较
+      - id: prev
+        run: |
+          mkdir rules-old
+          if git fetch --depth=1 origin "+refs/heads/rules:refs/remotes/origin/rules"; then
+            echo "sha=$(git rev-parse refs/remotes/origin/rules)" >> "$GITHUB_OUTPUT"
+            git archive refs/remotes/origin/rules | tar -x -C rules-old
+          else
+            echo "rules 分支还不存在，首次发布"
+            echo "sha=" >> "$GITHUB_OUTPUT"
+          fi
+      - run: node scripts/build-rules.mjs --out rules-new
+      - id: verify
+        run: node scripts/verify-rules.mjs rules-new --previous rules-old ${{ inputs.allow_drop && '--allow-drop' || '' }}
+      # 每次构建的快照都留一份，30 天内可下载核对
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rules-snapshot-${{ github.run_id }}
+          path: rules-new
+          retention-days: 30
+      - if: steps.verify.outputs.changed != 'true'
+        run: echo "规则没有变化，不发布"
+      - name: 发布（先把线上版本存到 rules-previous，再换成新快照）
+        if: steps.verify.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREV_SHA: ${{ steps.prev.outputs.sha }}
+        run: |
+          set -euo pipefail
+          REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if [ -n "$PREV_SHA" ]; then
+            git push --force "$REMOTE" "${PREV_SHA}:refs/heads/rules-previous"
+          fi
+          cd rules-new
+          git init -q -b rules
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898299+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          TOTALS=$(node -e "const t=require('./manifest.json').totals;console.log(t.files+' 个文件，'+t.rules+' 条规则')")
+          git commit -q -m "chore(rules): 规则快照（$(TZ=Asia/Shanghai date +%F)，${TOTALS}）"
+          # 期间 rules 被别人更新过就失败，不覆盖
+          git push --force-with-lease="rules:${PREV_SHA}" "$REMOTE" rules
+          echo "::notice::已发布：${TOTALS}；上一版在 rules-previous（${PREV_SHA:-无}）"
+
+  restore:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'restore'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - id: refs
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin "+refs/heads/rules:refs/remotes/origin/rules" "+refs/heads/rules-previous:refs/remotes/origin/rules-previous"
+          echo "cur=$(git rev-parse refs/remotes/origin/rules)" >> "$GITHUB_OUTPUT"
+          echo "prev=$(git rev-parse refs/remotes/origin/rules-previous)" >> "$GITHUB_OUTPUT"
+          mkdir restore && git archive refs/remotes/origin/rules-previous | tar -x -C restore
+      # 新格式的上一版先做结构校验（大小、哈希、条数、无脚本）；旧格式（没有 manifest.json）只提示
+      - run: |
+          if [ -f restore/manifest.json ]; then
+            node scripts/verify-rules.mjs restore --no-binaries
+          else
+            echo "::warning::rules-previous 是旧格式快照（没有 manifest.json），不做校验直接恢复"
+          fi
+      - name: rules 与 rules-previous 对调
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CUR: ${{ steps.refs.outputs.cur }}
+          PREV: ${{ steps.refs.outputs.prev }}
+        run: |
+          set -euo pipefail
+          REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --atomic "$REMOTE" \
+            --force-with-lease="rules:${CUR}" --force-with-lease="rules-previous:${PREV}" \
+            "${PREV}:refs/heads/rules" "${CUR}:refs/heads/rules-previous"
+          echo "::notice::rules 已恢复为 ${PREV}，原版本 ${CUR} 存在 rules-previous"
