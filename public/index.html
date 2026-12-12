@@ -574,8 +574,55 @@
     <pre id="preview"></pre>
   </div>
 </dialog>
+<dialog id="copy-dialog" aria-labelledby="copy-title">
+  <form method="dialog" style="padding: 20px">
+    <h2 id="copy-title">手动复制链接</h2>
+    <p class="hint" id="copy-help">按 Ctrl+C（Mac 用 ⌘C），或长按链接选择复制。请勿分享含有订阅密钥的链接。</p>
+    <input type="text" readonly autocomplete="off" spellcheck="false" aria-label="完整链接" aria-describedby="copy-help" style="width:100%;margin:12px 0">
+    <button type="submit" class="btn sm">关闭</button>
+  </form>
+</dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script>
+<script type="module">
+// 部分内置浏览器暴露 Clipboard API，却拒绝写入。只有明确成功才能提示已复制。
+export async function copyLink(text, current = () => true) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    if (!current()) return false;
+  }
+  const field = document.createElement('textarea');
+  field.readOnly = true;
+  field.value = text;
+  field.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
+  const previous = document.activeElement;
+  document.body.append(field);
+  try {
+    field.focus({ preventScroll: true });
+    field.select();
+    return document.execCommand('copy') === true;
+  } catch {
+    return false;
+  } finally {
+    field.remove();
+    previous?.focus({ preventScroll: true });
+  }
+}
+
+export function manualCopy(text, what) {
+  if (!text) return;
+  const dialog = document.getElementById('copy-dialog');
+  const field = dialog.querySelector('input');
+  dialog.querySelector('h2').textContent = '手动复制' + what;
+  field.value = text;
+  field.onclick = () => field.select();
+  dialog.onclose = () => { field.value = ''; };
+  dialog.showModal();
+  field.focus();
+  field.select();
+}
+
 (() => {
   const $ = (id) => document.getElementById(id);
   const store = {
@@ -639,11 +686,8 @@
   }
 
   async function copy(text, what = '链接') {
-    try { await navigator.clipboard.writeText(text); } catch {
-      const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select();
-      document.execCommand('copy'); t.remove();
-    }
-    toast(`已复制${what}`);
+    if (await copyLink(text)) toast(`已复制${what}`);
+    else manualCopy(text, what);
   }
 
   // --- 这个浏览器生成或导入过的 TOKEN，与每个订阅选的客户端 ---

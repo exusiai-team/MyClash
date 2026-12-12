@@ -24,8 +24,9 @@ Worker 的构建、节点名称判断与测试，都依赖 rules 分支上的可
   - `src/standalone/mihomo.js` 离线打包成 `/script.js`，与 Worker 共用本地源码。
 - **订阅参数契约**（`src/clients/detect.js`）：
   - `format=mihomo|singbox|shadowrocket|raw|auto` 显式指定，优先于 User-Agent；参数冲突返回 400。
-  - 转换向导和没有客户端偏好的订阅卡片默认选「自动识别」，生成 `?format=auto`，让同一链接可跨客户端使用；已保存的选择和旧链接按原模式迁移，不改变无参数 API。
-  - 不带参数时行为不变：小火箭给小火箭格式，其余给原始订阅（best-ip 实测依赖原始订阅）。
+  - 转换向导和没有客户端偏好的订阅卡片默认选「自动识别」，生成 `?format=auto`，让同一链接可跨客户端使用；已保存的选择和旧链接按原模式迁移，不改变无参数 API（无参数链接的处理已由[无参数链接按自动识别处理](../feature/2026-12-12-bare-link-auto.md)取代；转换向导已移除，见[移除首页转换向导](../simplification/2026-12-12-remove-wizard.md)，订阅卡片仍默认「自动识别」）。
+  - 订阅链接默认遮蔽。内置浏览器可能拒绝剪贴板写入，故复制失败时提供全选的只读完整链接；不能把调用备用复制命令当作成功。关闭手动复制窗口后清空字段。
+  - 不带参数时行为不变：小火箭给小火箭格式，其余给原始订阅（best-ip 实测依赖原始订阅）。（已取代：不带参数现按 `format=auto` 处理，原始订阅只通过 `format=raw` 取得，见[无参数链接按自动识别处理](../feature/2026-12-12-bare-link-auto.md)。）
   - `script=lite|full` 只是 `format=mihomo` 的别名，`full` 回应 `X-MyClash-Migration`；`/script-full.js` 返回 410。
 - **节点统计契约**：`X-MyClash-Source-Nodes`、`X-MyClash-Nodes`（取规划的 `sourceNodeCount`）、`X-MyClash-Skipped`、`X-MyClash-Filtered`。输出 0 个节点时返回 502，客户端保留上次的配置。
 - **规则发布**：
