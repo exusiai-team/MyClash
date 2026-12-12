@@ -1,6 +1,7 @@
 // sing-box 原生渲染器：节点转换、规则翻译、组渲染与端到端生成（不需要内核二进制）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { LAN_SOURCE_CIDRS } from '../src/policies/lan.js';
 import generateSingbox, { convertNode, filterCompatible, mergeAdjacentRules, parseRule, renderPlan, ruleSetEntries, srsUrl, SRS_BASE_URL, translateRules } from '../src/renderers/singbox/index.js';
 
 const UUID = '00000000-0000-4000-8000-000000000001';
@@ -455,8 +456,11 @@ test('端到端：生成原生配置，内部元数据不外泄，链式复制�
   assert.deepEqual(cfg.dns.rules[0], { rule_set: ['pcdn'], action: 'predefined', rcode: 'NXDOMAIN' });
   assert.ok(cfg.route.rules.some((r) => r.rule_set?.[0] === 'pcdn' && r.action === 'reject' && r.no_drop === true));
   assert.ok(!JSON.stringify(cfg.dns.rules).includes('"reject"'), 'DNS 规则不再用 reject');
+  // 第一条：mixed 入站只接受回环、私网、链路本地来源（同 Mihomo 的 lan-allowed-ips），其他来源拒绝
+  assert.deepEqual(cfg.route.rules[0], { type: 'logical', mode: 'and', rules: [{ inbound: ['mixed-in'] }, { source_ip_cidr: LAN_SOURCE_CIDRS, invert: true }], action: 'reject', no_drop: true });
+  assert.ok(cfg.inbounds.some((i) => i.type === 'mixed' && i.tag === 'mixed-in' && i.listen === '::'));
   // 嗅探跳过局域网与保留地址（同 Mihomo 的 skip-dst-address），fake-ip 段不在其中
-  const sniff = cfg.route.rules[0];
+  const sniff = cfg.route.rules[1];
   assert.equal(sniff.action, 'sniff');
   assert.equal(sniff.invert, true);
   assert.ok(sniff.ip_cidr.includes('192.168.0.0/16') && !sniff.ip_cidr.some((c) => c.startsWith('198.18.')));

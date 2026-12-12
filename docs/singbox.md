@@ -112,7 +112,7 @@
 - **DNS 缓存**：`dns.optimistic: true`（1.14.0）：缓存过期后先回旧结果，同时在后台刷新，最长回旧 3 天（默认值）。配合 `cache_file.store_dns`，重启后缓存还在。FakeIP 的回应不进缓存（源码 `dns/router.go` 遇到 FakeIP 服务器时设 `DisableCache`），因此不会回出过期的假 IP。
 - **入站**：
   - TUN：`auto_route` + `strict_route`。DNS 默认走 hijack 模式（1.14 起在 Windows 上设置网卡 DNS，并配合 `strict_route` 用 WFP 拦截其他网卡的 53 端口）。不输出 `stack`：1.15 起用 sing-tun 自带的协议栈，`stack` 已弃用。不输出 `auto_redirect` 与 `multi_queue`：两者都只能用于 Linux，在 Windows 上会 FATAL（`multi_queue` 见源码 `protocol/tun/inbound.go`）。
-  - mixed：`::`:7890，与 Mihomo 的 `allow-lan` 一致。
+  - mixed：`::`:7890，与 Mihomo 的 `allow-lan` 一致。路由第一条规则拒绝回环、私网、链路本地以外的来源（同 Mihomo 的 `lan-allowed-ips`，地址段在 `src/policies/lan.js`），机器有公网 IPv6 时 7890 不会对公网开放。
 - **其他**：
   - `route.auto_detect_interface: true`；
   - `cache_file`：开启 `store_fakeip` 与 `store_dns`（1.14.0，替代已弃用的 `store_rdrc`）；写缓冲 `buffer_size` / `flush_interval`（1.15）用默认值；

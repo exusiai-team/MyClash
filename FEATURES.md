@@ -55,7 +55,7 @@
 | 默认代理 / 漏网之鱼 / GLOBAL | 未命中分流规则的海外流量走「默认代理」，最后兜底走「漏网之鱼」 |
 | 直连组 | 双栈、IPv4优先、IPv6优先、仅IPv4、仅IPv6 五个 direct 节点 |
 | 开关 | 原版脚本开头的 `ruleOptionsEnable`（极简模式、过滤倍率、自定义节点等）没有移植，输出固定为默认值对应的配置；屏蔽代理 QUIC 固定打开 |
-| 其他设置 | Mihomo：`mixed-port: 7890`、`unified-delay`、`tcp-concurrent`、`find-process-mode: strict`、`store-selected`、`store-fake-ip`、NTP（阿里云）、TUN（`stack: mips`、`congestion-controller: bbr3`（只对 mips 栈生效）、`auto-route`、`strict-route`、`auto-redirect`、劫持 53 端口）、zashboard 面板（`src/renderers/mihomo/index.js`）。sing-box 的对应设置见 [docs/singbox.md](docs/singbox.md) |
+| 其他设置 | Mihomo：`mixed-port: 7890`（监听所有地址，`lan-allowed-ips` 只接受回环、私网、链路本地来源，`src/policies/lan.js`）、TCP 保活（`keep-alive-idle: 300`、`keep-alive-interval: 60`）、`unified-delay`、`tcp-concurrent`、`find-process-mode: strict`、`store-selected`、`store-fake-ip`、NTP（阿里云）、TUN（`stack: mips`、`congestion-controller: bbr3`（只对 mips 栈生效）、`auto-route`、`strict-route`、`auto-redirect`、劫持 53 端口）、zashboard 面板（`src/renderers/mihomo/index.js`）。sing-box 的对应设置见 [docs/singbox.md](docs/singbox.md) |
 
 ### 2.2 本仓库的改动
 

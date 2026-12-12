@@ -1,6 +1,7 @@
 // 公共规划（createPlan 的结果）→ sing-box 原生 JSON 配置（目标 1.15.0-beta.1，见 config/engines.json；不兼顾更早的内核）。
 // 只做写法转换：组、规则、规则源都来自规划；DNS / 入站 / 缓存等内核设置是 sing-box 自己的写法。
 import { DNS_DIRECT, convertNode } from './outbound.js';
+import { LAN_SOURCE_CIDRS } from '../../policies/lan.js';
 import { translateRules } from './rules.js';
 
 /** 规则会话为每个规则源 id 构建的 sing-box 二进制规则集 */
@@ -214,6 +215,8 @@ export function renderPlan(plan) {
   ];
 
   const routeRules = [
+    // mixed 入站监听所有地址给局域网设备用，只接受回环、私网、链路本地来源（同 Mihomo 的 lan-allowed-ips，src/policies/lan.js）
+    { type: 'logical', mode: 'and', rules: [{ inbound: [TAG.MIXED] }, { source_ip_cidr: LAN_SOURCE_CIDRS, invert: true }], ...REJECT_ACTION },
     { ip_cidr: SNIFF_SKIP_DST, invert: true, action: 'sniff' },
     // 与 Mihomo 的 dns-hijack any:53 一样只劫持 TUN 进来的 DNS。两条不合成 logical or：语义相同，JSON 反而多 20 字节
     { inbound: [TAG.TUN], protocol: ['dns'], action: 'hijack-dns' },

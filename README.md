@@ -101,6 +101,7 @@ fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。�
 - 「geolocation-!cn」之后加 `RULE-SET,cn,直连`：bett-rules 的 `geolocation-cn` 缺了 B 站、腾讯、阿里、京东、字节等 34 家的域名（上游转换工具把 v2fly 的 `include:xxx @-!cn` 整份丢掉，见 [meta-rules-dat#180](https://github.com/MetaCubeX/meta-rules-dat/issues/180)），平时靠 `cn_ip` 兜底；浏览器安全 DNS 解析到海外 CDN（如 B 站 `ov-gotcha` 节点）时就落到「漏网之鱼」走代理。`cn` 规则集里有这些域名，排在分流组与国外域名之后，只接住剩下的国内域名
 - 广告规则排在「私有网络直连」之后、国内直连（`geolocation-cn`）之前（原版排在所有规则最前面，连本机代理核心直连、私有网络直连都在它后面）。`geolocation-cn` 按 `baidu.com`、`miui.com` 等整个域名后缀匹配，排在它后面的话国内厂商的广告、统计与小米反诈域名（如 `hm.baidu.com`、`flash.sec.miui.com`）先被直连，到不了 AdBlock。AdBlock 关闭或极简模式时不加这条规则
 - 规则用 Mihomo Prerelease-Alpha 文档里的新写法，命中结果与逐条写相同：相邻、去往同一个组的零散规则收进 `type: inline` 规则集（如本机代理核心直连的 4 条 `PROCESS-NAME` 收成 `process-直连`），`fake-ip-filter` 改用规则模式（`fake-ip-filter-mode: rule`，mihomo v1.19.19 起）。sing-box 的对应写法见 [docs/singbox.md](docs/singbox.md)
+- 代理端口 7890 照旧监听所有地址给局域网设备用，但只接受回环、私网、链路本地来源（`lan-allowed-ips`，sing-box 用一条拒绝规则做同样的事，地址段在 `src/policies/lan.js`）：不限来源时，机器有公网 IPv6 又没开防火墙，7890 对整个互联网开放。TCP 保活空闲 300 秒才开始探测（原来按 Go 默认 15 秒），与 sing-box 一致
 - 本仓库 `rules` 分支的规则集（国内镜像 `cdn.jsdmirror.com`）写 `proxy: DIRECT` 直连下载：不写时下载也按路由规则走，冷启动时规则集还没加载，请求落到「漏网之鱼」，经境外节点去拉国内镜像。bett-rules 的规则集照旧按路由规则下载
 - 自动选择组（url-test）只看延迟，所以：
   - 不选 HTTP / SOCKS5 节点（`exclude-type: DIRECT|Http|Socks5`）：机场混进来的这类节点多是公开代理，有的还是明文

@@ -36,10 +36,9 @@ Status: implemented
 
 ## 未决事项
 
-以下事项等用户决定，当前代码保持原样（原第 1 条「sing-box 1.14.x 遇到 `fingerprint` 节点整份 FATAL」已由[只对照最新预发布内核](./2026-12-13-drop-stable-kernel-compat.md)结案：不兼容旧版本，不做 User-Agent 识别）：
-
-- Mihomo `lan-allowed-ips`：现在 `allow-lan: true`、`bind-address: '*'`、开着 IPv6，不限来源地址；机器有公网 IPv6 又没开防火墙时，7890 端口对公网开放。候选是只放行私网段与回环（回环要含 `127.0.0.0/8` 与 `::1/128`），代价是局域网设备用公网 IPv6 地址连代理会被拒。
-- Mihomo `keep-alive-idle`：只写了 `keep-alive-interval: 60`，idle 按 Go 默认 15 秒开始探测；候选是 300（与 sing-box 默认的 5 分钟一致）。耗电与 NAT 超时在本机测不了。
+已全部结案：
+- 原第 1 条「sing-box 1.14.x 遇到 `fingerprint` 节点整份 FATAL」：见[只对照最新预发布内核](./2026-12-13-drop-stable-kernel-compat.md)，不兼容旧版本，不做 User-Agent 识别。
+- 原第 2、3 条（Mihomo `lan-allowed-ips`、`keep-alive-idle`）：见[代理端口只接受局域网来源，TCP 保活空闲 300 秒](./2026-12-13-lan-source-and-keepalive.md)。
 
 ## Alternatives considered
 

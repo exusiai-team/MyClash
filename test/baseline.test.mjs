@@ -9,16 +9,22 @@ import generateMihomo from '../src/renderers/mihomo/index.js';
 import { createPlan } from '../src/core/planner.js';
 import { bundleStandalone } from '../scripts/build-standalone.mjs';
 import { RULES_BRANCH_BASE_URL } from '../src/policies/providers.js';
+import { LAN_SOURCE_CIDRS } from '../src/policies/lan.js';
 
 const baseline = JSON.parse(fs.readFileSync(new URL('./fixtures/mihomo-baseline.json', import.meta.url), 'utf8'));
 const roundTrip = (value) => JSON.parse(JSON.stringify(value));
 // 基线之后有意的改动（理由见 src/renderers/mihomo/index.js 的注释）：对照 mihomo Prerelease-Alpha 去掉不再读取的
-// endpoint-independent-nat；本仓库 rules 分支（国内镜像）的规则集直连下载。旧脚本的输出套上这些改动后，其余内容仍须逐项相同
+// endpoint-independent-nat；本仓库 rules 分支（国内镜像）的规则集直连下载；代理端口只接受回环、私网、链路本地来源
+// （lan-allowed-ips，src/policies/lan.js）；TCP 保活空闲 300 秒才开始探测。旧脚本的输出套上这些改动后，其余内容仍须逐项相同
 const withIntendedChanges = (expected) => {
   const out = roundTrip(expected);
   assert.equal(out.tun['endpoint-independent-nat'], true, '基线里本来有 endpoint-independent-nat');
   delete out.tun['endpoint-independent-nat'];
   for (const p of Object.values(out['rule-providers'] ?? {})) if (p.url?.startsWith(RULES_BRANCH_BASE_URL)) p.proxy = 'DIRECT';
+  assert.equal(out['lan-allowed-ips'], undefined, '基线不限来源（内核默认 0.0.0.0/0、::/0）');
+  out['lan-allowed-ips'] = LAN_SOURCE_CIDRS;
+  assert.equal(out['keep-alive-idle'], undefined, '基线没写 keep-alive-idle（内核按 Go 默认 15 秒）');
+  out['keep-alive-idle'] = 300;
   return out;
 };
 

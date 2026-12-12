@@ -2,6 +2,7 @@
 // 运行参数、sniffer、TUN 取自 AIsouler/MyClash 的 Script.js（MIT License, Copyright (c) 2026 AIsouler，
 // 全文见 licenses/AIsouler-MyClash.txt），按本仓库精简版的改动。
 import { createPlan } from '../../core/planner.js';
+import { LAN_SOURCE_CIDRS } from '../../policies/lan.js';
 import { buildDns, HOSTS } from './dns.js';
 import { RULES_BRANCH_BASE_URL } from '../../policies/providers.js';
 
@@ -131,8 +132,12 @@ function renderMihomo(config, plan) {
     // 不逐条记录连接
     'log-level': 'warning',
     'bind-address': '*',
+    // 监听所有地址给局域网设备用，但只接受回环、私网、链路本地来源（src/policies/lan.js）
+    'lan-allowed-ips': [...LAN_SOURCE_CIDRS],
     'unified-delay': true,
     'tcp-concurrent': true,
+    // TCP 保活：空闲 300 秒后开始探测（不写时按 Go 默认 15 秒），之后每 60 秒一次；与 sing-box 默认的 5 分钟一致
+    'keep-alive-idle': 300,
     'keep-alive-interval': 60,
     'find-process-mode': 'strict',
     'external-controller': '127.0.0.1:9090',
