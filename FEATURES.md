@@ -30,7 +30,7 @@
 | 倍率标注 | 认得 `2x`、`×1.5`、`2倍` 等写法，统一改成 `前缀 \| 2x \| 原名`，1 倍不标 | `src/parse.js` |
 | 去重 | 除名称外设置完全相同的节点只留第一个，信息节点不参与比较 | `src/parse.js` |
 | 节点筛选 | 全局 / 每个机场的倍率门槛，再逐个排除节点；被排除节点的 `dialer-proxy` 依赖者一并去掉 | `src/parse.js`、`public/index.html` |
-| 服务端生成配置 | `?format=mihomo\|singbox\|shadowrocket\|raw\|auto`（旧 `?script=lite\|full` 当作 `mihomo`）；显式参数优先于 User-Agent，冲突返回 400 | `src/worker.js`、`src/clients/detect.js` |
+| 服务端生成配置 | `?format=mihomo\|singbox\|shadowrocket\|raw\|auto`（旧 `?script=lite\|full` 当作 `mihomo`）；显式参数优先于 User-Agent，不写 `format` 等同 `auto`，冲突返回 400 | `src/worker.js`、`src/clients/detect.js` |
 | AI 链式代理（传参） | 订阅记录里存勾选的节点与整组；输出时给节点加 `myclash-ai-chain` 标记、整组放进 `config['myclash-ai-chain-groups']`，规划读完就删 | `src/worker.js`、`src/core/chain.js` |
 | best-ip 实测标签（传参） | GitHub Actions 每天交 best-ip 实测，结果精简后存 KV `res:<TOKEN>`；输出时按名称（对不上按指纹）给节点挂 `_bestip`，规划读完就删 | `scripts/classify.mjs`、`src/bestip.js`、`src/core/bestip.js` |
 | 自动导入 | 浏览器打开订阅链接或按客户端「首页」跳到管理页并导入 | `src/worker.js`、`public/index.html` |

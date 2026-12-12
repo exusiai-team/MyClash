@@ -60,9 +60,9 @@ fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。�
 | `/sub/<TOKEN>?format=mihomo` | Mihomo YAML 完整配置（分组、规则、DNS、TUN） | Clash Verge Rev、Mihomo Party、FlClash、Bettbox 等；分流组：Google、NovelAI、AI、Apple、AdBlock |
 | `/sub/<TOKEN>?format=singbox` | sing-box JSON 完整配置（目标版本见 `config/engines.json`） | sing-box 官方客户端（SFA / SFI / SFM）；转换规则与限制见 [docs/singbox.md](docs/singbox.md) |
 | `/sub/<TOKEN>?format=shadowrocket` | 小火箭的 base64 节点链接 | iPhone 小火箭，分流另导入 `/shadowrocket.conf`，见下方「iPhone：小火箭」 |
-| `/sub/<TOKEN>?format=raw` | 只合并节点的 YAML | 想在客户端自己加脚本覆写（`/script.js`）时用 |
-| `/sub/<TOKEN>?format=auto` | 按 User-Agent：小火箭 → 小火箭格式，sing-box → JSON，Mihomo / Clash → YAML，其他（含浏览器）→ 原始订阅 | 同一个链接给多种客户端 |
-| `/sub/<TOKEN>`（不带参数） | 与旧版相同：小火箭给小火箭格式，其余给原始订阅 | 已导入的旧链接、best-ip 每天来拿的节点 |
+| `/sub/<TOKEN>?format=raw` | 只合并节点的 YAML（原本的样子） | 想在客户端自己加脚本覆写（`/script.js`）时用；best-ip 每天来拿的节点也是这份 |
+| `/sub/<TOKEN>?format=auto` | 按 User-Agent：小火箭 → 小火箭格式，sing-box → JSON，Mihomo / Clash → YAML，其他（含浏览器）→ 原始订阅 | 同一个链接给多种客户端；管理页默认生成这种链接 |
+| `/sub/<TOKEN>`（不带参数） | 与 `?format=auto` 相同 | 最短的写法。**旧的无参数链接在 Mihomo / sing-box 客户端里会改拿完整配置**；要原始订阅请改成 `?format=raw` |
 
 > 完整配置（Mihomo / sing-box）的链接，**客户端就不要再加脚本覆写**，否则会覆写两次。
 > 旧链接 `?script=lite` 等同 `format=mihomo`；全量版已停用，`?script=full` 也改给 Mihomo 精简配置（回应标头带 `X-MyClash-Migration`），`/script-full.js` 返回 410。

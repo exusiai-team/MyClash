@@ -31,7 +31,7 @@ MyClash Worker 生成 Mihomo / sing-box 配置时读 KV，给节点挂隐藏标�
 {
   "request_id": "myclash-<token前8位>-20261120",
   "label": "myclash:<token前8位>",
-  "subscription_url": "https://<myclash>/sub/<token>",
+  "subscription_url": "https://<myclash>/sub/<token>?format=raw",
   "profile": "classify",
   "reuse_hours": 20
 }
@@ -187,7 +187,7 @@ uv run python -m app.classify --input sub.yaml --output result.json [--profile c
 ## 附：MyClash 这边会怎么用（供参考，不需要 best-ip 实现）
 
 1. Action 拿到结果后，按 name 建索引，写进 KV `res:<token>`。
-2. Worker 生成 Mihomo / sing-box 配置时（`?format=mihomo|singbox`），先按 `name` 匹配，匹配不上再用 `fingerprint`。匹配上的节点挂 `proxy._bestip = {…}`，在公共规划（`src/core/planner.js`）前完成，节点名不变。原始订阅（不带参数或 `?format=raw`，Action 交给 best-ip 的就是这份节点）不挂标签。
+2. Worker 生成 Mihomo / sing-box 配置时（`?format=mihomo|singbox`），先按 `name` 匹配，匹配不上再用 `fingerprint`。匹配上的节点挂 `proxy._bestip = {…}`，在公共规划（`src/core/planner.js`）前完成，节点名不变。原始订阅（`?format=raw`，Action 交给 best-ip 的就是这份节点）不挂标签。不带参数的链接现在按 `format=auto` 处理，Mihomo / Clash 的 User-Agent 会拿到完整配置，不要给 best-ip。
 3. 公共规划按标签细化分组（`src/core/bestip.js`，开关在 `BESTIP_OPTIONS`）：
    - 家宽组：正则命中 ∪ `usage_type ∈ {residential, mobile}`（mobile 是否计入可以配置）。
    - 可选剔除：名字写了家宽，但 `usage_type = hosting` 的节点。

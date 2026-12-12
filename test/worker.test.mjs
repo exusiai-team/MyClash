@@ -104,7 +104,7 @@ test('/sub/<TOKEN>：rateTag 开启时在节点名称标注倍率', async (t) =>
   assert.deepEqual(config.proxies.map((p) => p.name), ['A | 2x | 香港 01', 'A | 日本 01']);
 });
 
-test('/sub/<TOKEN>：小火箭来拿时给小火箭的节点链接，其他客户端照旧给 YAML', async (t) => {
+test('/sub/<TOKEN>：没写 format 按 User-Agent 识别，小火箭给节点链接、Mihomo 给完整配置；format=raw 固定给原始 YAML', async (t) => {
   const upstream = await startUpstream();
   t.after(() => upstream.close());
   const env = { SUB_STORE: memoryKv() };
@@ -124,7 +124,12 @@ test('/sub/<TOKEN>：小火箭来拿时给小火箭的节点链接，其他客�
   assert.ok(uris[1].startsWith('ss://') && uris[1].endsWith('@hk.node:1#%F0%9F%87%AD%F0%9F%87%B0%20%E9%A6%99%E6%B8%AF%2001'), uris[1]);
   assert.ok(uris.includes('trojan://pw@us.node:443#%E7%BE%8E%E5%9B%BD%2001'));
 
-  assert.ok(yaml.load(await (await get('clash.meta')).text()).proxies.length === 4);
+  const mihomo = await get('clash.meta');
+  assert.equal(mihomo.headers.get('x-myclash-format'), 'mihomo');
+  assert.ok(Array.isArray(yaml.load(await mihomo.text())['proxy-groups']));
+  const raw = await get('clash.meta', '?format=raw');
+  assert.equal(raw.headers.get('x-myclash-format'), 'raw');
+  assert.ok(yaml.load(await raw.text()).proxies.length === 4);
   // 带 ?script= 的照样是覆写后的 YAML
   assert.ok(Array.isArray(yaml.load(await (await get('Shadowrocket/2070', '?script=lite')).text())['proxy-groups']));
 });
@@ -140,7 +145,7 @@ test('/sub/<TOKEN>?script=：旧脚本链接统一迁移至 Mihomo', async (t) =
   ).json();
   const get = (query) => worker.fetch(new Request(`https://w.test/sub/${token}${query}`), env);
 
-  // 不带参数：维持不覆写，输出的是合法 YAML（JSON 格式）
+  // 不带参数且认不出客户端（这里没有 User-Agent）：给原始订阅，输出的是合法 YAML（JSON 格式）
   const plain = await get('');
   const plainText = await plain.text();
   assert.match(plainText, /^# MyClash 合并订阅：手机\n/);
@@ -783,7 +788,7 @@ test('机场订阅缓存：抓不到又没有缓存的机场 5 分钟内不再�
   assert.equal(hits.filter((u) => u.endsWith('/token-error')).length, 2);
 });
 
-test('显式格式覆盖 UA；自动识别仅在 auto 开启，冲突参数及退役脚本明确报错', async (t) => {
+test('显式格式覆盖 UA；没写 format 与 format=auto 一样按 UA 识别，冲突参数及退役脚本明确报错', async (t) => {
   const upstream = await startUpstream();
   t.after(() => upstream.close());
   const env = { SUB_STORE: memoryKv() };
@@ -795,7 +800,8 @@ test('显式格式覆盖 UA；自动识别仅在 auto 开启，冲突参数及�
   }
   assert.equal((await worker.fetch(new Request('https://w.test/script-full.js'), env)).status, 410);
   for (const [query, ua, format] of [
-    ['', 'sing-box/1.15', 'raw'], ['?format=auto', 'Mozilla/5.0', 'raw'],
+    ['', 'sing-box/1.15', 'singbox'], ['', 'clash.meta', 'mihomo'], ['', 'Shadowrocket/1', 'shadowrocket'], ['', 'Mozilla/5.0', 'raw'],
+    ['?format=raw', 'clash.meta', 'raw'], ['?format=raw', 'sing-box/1.15', 'raw'], ['?format=auto', 'Mozilla/5.0', 'raw'],
     ['?format=auto', 'Mihomo/1.19', 'mihomo'], ['?format=auto', 'clash.meta', 'mihomo'],
     ['?format=raw', 'Shadowrocket', 'raw'], ['?format=auto', 'Shadowrocket/1', 'shadowrocket'],
     ['?format=shadowrocket', 'sing-box', 'shadowrocket'], ['?format=auto', 'sing-box/1.15', 'singbox'],
