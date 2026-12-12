@@ -1,6 +1,7 @@
 // 构建规则快照（不含任何脚本）。输出目录结构：
 //   rules/sukka-reject.mrs            Sukka Reject Base 域名集（原有路径不变，Mihomo 用）
 //   rules/sukka-reject-classical.txt  Sukka 里 mrs 放不下的关键词、通配、IP 规则（原有路径不变，Mihomo 用）
+//   rules/<provider 原 ID>.mrs        境外 CDN 上的 mrs 规则集（bett-rules）原样镜像，Mihomo 改从国内镜像直连下载
 //   singbox/<provider 原 ID>.srs      每个实际规则 provider 一份 sing-box 规则集
 //   manifest.json                     每个文件的大小、SHA-256、规则条数（不含时间，内容不变就不变）
 // provider 目录取自本地规划器 src/core/planner.js 的 createPlan（不执行上游 JS）；sing-box 规则集的内容
@@ -21,6 +22,7 @@ import {
   SUKKA_NON_IP_URLS,
   SUKKA_REJECT_URL,
   SUKKA_RULESET_FILE,
+  mihomoFileOf,
   singboxFileOf,
 } from './rules/constants.mjs';
 import { loadCatalog, normalizeCatalog, sourceOf } from './rules/catalog.mjs';
@@ -43,7 +45,7 @@ async function yamlPayload(text, url) {
   return doc.payload.map((x) => String(x).trim()).filter(Boolean);
 }
 
-// provider 的规则内容（文本行），与 Mihomo 客户端加载的一致
+// provider 的规则内容（文本行），与 Mihomo 客户端加载的一致。远程 mrs 同时原样写进快照的 rules/<ID>.mrs（镜像）
 async function providerLines(p, { stageDir, workDir, fetchText, fetchBinary }) {
   const src = sourceOf(p);
   if (src.kind === 'inline') return p.payload;
@@ -60,13 +62,16 @@ async function providerLines(p, { stageDir, workDir, fetchText, fetchBinary }) {
   }
   if (p.format === 'mrs') {
     const buf = assertMrs(await fetchBinary(src.url), src.url);
-    const file = join(workDir, `remote-${p.id}.mrs`);
+    const file = join(stageDir, mihomoFileOf(p.id));
     await writeFile(file, buf);
     return decodeMrs(p.behavior, file, workDir, `remote-${p.id}`);
   }
   const text = assertRuleText(await fetchText(src.url), src.url);
   return p.format === 'yaml' ? yamlPayload(text, src.url) : contentLines(text);
 }
+
+// 境外 CDN 上的 mrs（不在本仓库快照里）要镜像；与 Mihomo 渲染器改写下载地址的条件相同（src/renderers/mihomo/index.js）
+export const isMirrored = (p) => p.format === 'mrs' && sourceOf(p).kind === 'remote';
 
 async function buildSingbox(p, lines, { stageDir, workDir }) {
   if (lines.length === 0) throw new Error(`provider ${p.id} 没有任何规则`);
@@ -147,12 +152,15 @@ export async function buildRules({
     for (const [i, p] of providers.entries()) {
       const path = singboxFileOf(p.id);
       files[path] = await fileEntry(stageDir, path, { count: counts[i].count, behavior: p.behavior, format: 'srs', provider: p.id });
+      const mirrored = isMirrored(p);
+      if (mirrored) files[mihomoFileOf(p.id)] = await fileEntry(stageDir, mihomoFileOf(p.id), { count: counts[i].lines, behavior: p.behavior, format: 'mrs', provider: p.id, sources: [p.url] });
       providerMap[p.id] = {
         behavior: p.behavior,
         format: p.format,
         ...(p.url && { url: p.url }),
         sourceLines: counts[i].lines,
         singbox: path,
+        ...(mirrored && { mihomo: mihomoFileOf(p.id) }),
       };
     }
 

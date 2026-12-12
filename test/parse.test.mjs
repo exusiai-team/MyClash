@@ -337,7 +337,7 @@ test(`Mihomo：分流组用 Bettbox 的测速网址，HuggingFace 不走 AI 组`
 
   const hf = out.rules.indexOf('RULE-SET,huggingface,默认代理');
   assert.ok(hf !== -1 && hf < out.rules.indexOf('RULE-SET,ai,AI'));
-  assert.match(out['rule-providers'].huggingface.url, /bett-rules@meta\/geo\/geosite\/huggingface\.mrs$/);
+  assert.equal(out['rule-providers'].huggingface.url, `${RULES_BRANCH_BASE_URL}huggingface.mrs`);
 });
 
 test(`Mihomo：NovelAI 分流组的规则排在 AI 前面`, () => {
@@ -544,15 +544,19 @@ test(`Mihomo：开启 sniffer，目标地址换成嗅探到的域名`, () => {
   assert.ok(!sniffer['skip-dst-address'].some((c) => c.startsWith('198.18.')));
 });
 
-test('Mihomo：本仓库 rules 分支（国内镜像）的规则集直连下载，bett-rules 照旧按规则走', () => {
-  // 只看要下载的规则集；inline 规则集写在配置里，不下载
-  const all = Object.values(runScript()['rule-providers']);
-  for (const p of all.filter((p) => p.type === 'inline')) assert.ok(!('url' in p) && !('proxy' in p));
-  const providers = all.filter((p) => p.type === 'http');
-  const mirror = providers.filter((p) => p.url.startsWith(RULES_BRANCH_BASE_URL));
-  assert.deepEqual(mirror.map((p) => p.url).sort(), [SUKKA_CLASSICAL_URL, SUKKA_RULESET_URL].sort());
-  for (const p of mirror) assert.equal(p.proxy, 'DIRECT');
-  for (const p of providers.filter((p) => !p.url.startsWith(RULES_BRANCH_BASE_URL))) assert.ok(!('proxy' in p), p.url);
+test('Mihomo：规则集全部从 rules 分支的国内镜像直连下载（proxy DIRECT），bett-rules 的 mrs 改写成 rules/<id>.mrs', () => {
+  const all = Object.entries(runScript()['rule-providers']);
+  // inline 规则集写在配置里，不下载
+  for (const [, p] of all.filter(([, p]) => p.type === 'inline')) assert.ok(!('url' in p) && !('proxy' in p));
+  // 每个要下载的规则集都在国内镜像上、都 DIRECT
+  const http = all.filter(([, p]) => p.type === 'http');
+  for (const [id, p] of http) {
+    assert.ok(p.url.startsWith(RULES_BRANCH_BASE_URL), id);
+    assert.equal(p.proxy, 'DIRECT', id);
+  }
+  // mrs（bett-rules 与 sukka-reject）改写成 rules/<id>.mrs；sukka-reject-classical 是文本，用原路径
+  for (const [id, p] of http.filter(([, p]) => p.format === 'mrs')) assert.equal(p.url, `${RULES_BRANCH_BASE_URL}${encodeURIComponent(id)}.mrs`, id);
+  assert.equal(runScript()['rule-providers']['sukka-reject-classical'].url, SUKKA_CLASSICAL_URL);
 });
 
 test(`Mihomo：TUN 用 mips 栈与 bbr3，屏蔽代理 QUIC，generate_204 测速要求回 204`, () => {
@@ -591,7 +595,7 @@ test(`Mihomo：cn 规则集直连排在 geolocation-!cn 之后、cn_ip 与兜底
   assert.equal(cn, rules.indexOf('RULE-SET,geolocation-!cn,默认代理') + 1);
   assert.ok(cn < rules.indexOf('RULE-SET,cn_ip,直连'));
   assert.ok(cn < rules.findIndex((r) => r.startsWith('MATCH,')));
-  assert.match(out['rule-providers'].cn.url, /geosite\/cn\.mrs$/);
+  assert.equal(out['rule-providers'].cn.url, `${RULES_BRANCH_BASE_URL}cn.mrs`);
 });
 
 test(`Mihomo：自动选择组不选 HTTP / SOCKS5、高倍率与「勿跑大流量」节点，排除后会变空的组不加`, () => {

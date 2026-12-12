@@ -31,6 +31,9 @@ export const SUKKA_CLASSICAL_FILE = `${SUKKA_CLASSICAL}.txt`;
 export const SUKKA_RULESET_URL = `${RULES_CDN_BASE}${SUKKA_RULESET_FILE}`;
 export const SUKKA_CLASSICAL_URL = `${RULES_CDN_BASE}${SUKKA_CLASSICAL_FILE}`;
 
+// Mihomo：境外 CDN 上的 mrs（bett-rules）原样镜像成 rules/<provider 原 ID>.mrs，客户端改从国内镜像直连下载
+export const mihomoFileOf = (id) => `rules/${id}.mrs`;
+
 // sing-box：每个规则 provider 一份 singbox/<provider 原 ID>.srs
 export const SINGBOX_DIR = 'singbox';
 export const singboxFileOf = (id) => `${SINGBOX_DIR}/${id}.srs`;

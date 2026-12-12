@@ -9,11 +9,19 @@ import { RULES_BRANCH_BASE_URL } from '../../policies/providers.js';
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const GROUP_TYPES = { select: 'select', latency: 'url-test', fallback: 'fallback', balance: 'load-balance' };
 
-// 本仓库 rules 分支的规则集（国内镜像 jsdmirror）写 proxy: DIRECT 直连下载：不写时下载也按路由规则走，冷启动时规则集
-// 还没加载，请求落到 MATCH → 漏网之鱼，经境外节点去拉国内镜像。bett-rules 在境外 CDN，照旧按路由规则下载。
+// 规则集全部从本仓库 rules 分支的国内镜像（jsdmirror）直连下载（proxy: DIRECT）：
+// - 境外 CDN 上的 mrs（bett-rules）由规则快照原样镜像成 rules/<ID>.mrs（scripts/build-rules.mjs 的 isMirrored，条件相同），
+//   改写成镜像地址。原来按路由规则下载，冷启动时规则集还没加载，请求落到 MATCH → 漏网之鱼，首次启动要靠节点能用；
+// - 不写 proxy 时下载也按路由规则走，同样会经境外节点去拉国内镜像。
+// path-in-bundle 不动：带 BundleMRS.7z 的客户端（Bettbox）先读包里的同一份规则，没有这个包的客户端冷启动时各打一条找不到的警告。
 // sing-box 的规则集同样直连下载（见 singbox/render.js 的 http_clients）
 const withDirectMirror = (providers) =>
-  Object.fromEntries(Object.entries(providers).map(([id, p]) => [id, p.url?.startsWith(RULES_BRANCH_BASE_URL) ? { ...p, proxy: 'DIRECT' } : p]));
+  Object.fromEntries(
+    Object.entries(providers).map(([id, p]) => {
+      const url = p.format === 'mrs' && p.url && !p.url.startsWith(RULES_BRANCH_BASE_URL) ? `${RULES_BRANCH_BASE_URL}${encodeURIComponent(id)}.mrs` : p.url;
+      return [id, url?.startsWith(RULES_BRANCH_BASE_URL) ? { ...p, url, proxy: 'DIRECT' } : p];
+    }),
+  );
 const EXCLUDE_TYPE_NAMES = { direct: 'DIRECT', http: 'Http', socks5: 'Socks5' };
 
 // 规则的 Mihomo 写法（文档 config/rule-providers：type: inline + payload）：规划里相邻、目标相同、不带参数的零散规则

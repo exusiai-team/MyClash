@@ -19,7 +19,7 @@ Status: implemented
 - TUN 不写 `endpoint-independent-nat`（sing-tun 6649386 起各协议栈的 UDP 总是端点无关 NAT），保留 `stack: mips` 与 `congestion-controller: bbr3`（只对 mips 栈生效），不写 `dns-mode`（留空时 Windows、Linux 开了 auto-route 就按 hijack 处理）。
 - `inlineRuleRuns`：规划里相邻、目标相同、不带参数的零散规则，两条以上就收成一个 `type: inline` 规则集，rules 里只留一条 `RULE-SET`。全是 `DOMAIN` / `DOMAIN-SUFFIX` 时用 domain 行为（`x`、`+.x`），否则用 classical 原样逐条写。名字是 `domain-<目标>` / `process-<目标>` / `rules-<目标>`，与已有规则集重名时加序号。当前规划生成 `process-直连`、`domain-直连`、`domain-AI`，rules 从 35 条变成 28 条。正则类规则（值可能带逗号）和 IP 类规则（涉及 `no-resolve`）never 收；只有一条的规则（`DOMAIN-SUFFIX,novelai.net`）不收。
 - `buildDns` 返回 `{ dns, providers }`：`fake-ip-filter-mode: rule`（mihomo v1.19.19 起），`fake-ip-filter` 逐条写 `RULE-SET,private / fakeip_filter / cn,real-ip`，最后 `MATCH,fake-ip`。机场 `fake-ip-filter` 里跟节点域名有关的条目原样放进 domain 行为的 inline 规则集 `fakeip-filter-nodes`，按 `real-ip` 引用。fake-ip 规则 must 只引用 domain 行为的规则集：classical 会多打一条警告，ipcidr 直接报错（源码 `parseFakeIPRules`）。
-- `withDirectMirror`：地址以 `RULES_BRANCH_BASE_URL` 开头的规则集（`sukka-reject`、`sukka-reject-classical`）写 `proxy: DIRECT`。bett-rules 的规则集在境外 CDN（`fastly.jsdelivr.net`），照旧按路由规则下载。
+- `withDirectMirror`：地址以 `RULES_BRANCH_BASE_URL` 开头的规则集（`sukka-reject`、`sukka-reject-classical`）写 `proxy: DIRECT`。bett-rules 的规则集原在境外 CDN，现已镜像进 rules 分支，见[规则集全部走国内镜像](2026-12-13-mirror-bett-rules.md)。
 - `MATCH` 之后的 `NETWORK,UDP,REJECT` 保留：文档写明所选节点不支持 UDP 时匹配会继续往下走，这条挡的是 UDP 落到规则末尾后直连。
 
 ### sing-box（对照 1.15.0-alpha.18 写成，现在的目标见[只对照最新预发布内核](./2026-12-13-drop-stable-kernel-compat.md)，`src/renderers/singbox/`）

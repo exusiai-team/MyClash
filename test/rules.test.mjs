@@ -202,6 +202,16 @@ test('结构校验：哈希、多余脚本、HTML、缺 provider 文件', async 
     await writeFile(join(dir, 'manifest.json'), manifestText(manifest));
     assert.deepEqual((await verifyStructure(dir)).problems, []);
 
+    // provider 是境外 mrs 却没有镜像文件 → 报缺镜像（Mihomo 客户端会 404）
+    const missingMirror = buildManifest({
+      tools: {},
+      files: manifest.files,
+      providers: { a: { singbox: 'singbox/a.srs', format: 'mrs', url: 'https://fastly.jsdelivr.net/gh/x/y@meta/a.mrs' } },
+    });
+    await writeFile(join(dir, 'manifest.json'), manifestText(missingMirror));
+    assert.ok((await verifyStructure(dir)).problems.some((p) => /provider a 没有镜像 rules\/a\.mrs/.test(p)));
+    await writeFile(join(dir, 'manifest.json'), manifestText(manifest));
+
     await writeFile(join(dir, 'script.js'), 'x');
     await writeFile(join(dir, 'rules/sukka-reject-classical.txt'), '<html><body>502</body></html>');
     const { problems } = await verifyStructure(dir);

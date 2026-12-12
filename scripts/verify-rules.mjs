@@ -4,7 +4,7 @@
 //
 // 检查：
 //   结构   manifest.json 合法；磁盘上的文件与 manifest 一一对应（不多不少，不能有 .js 等脚本）；
-//          每个 provider 都有 singbox/<ID>.srs；Sukka 两个文件在原路径
+//          每个 provider 都有 singbox/<ID>.srs；境外 CDN 上的 mrs provider 都有镜像 rules/<ID>.mrs；Sukka 两个文件在原路径
 //   内容   大小与 SHA-256 一致；条数大于 0；txt 不是 HTML 且条数对得上；mrs / srs 文件头正确；Sukka 域名数达到下限
 //   内核   （默认开，--no-binaries 关）mihomo 解码每个 mrs、sing-box 反编译每个 srs，条数与 manifest 一致；
 //          每个 srs 抽一条规则用 sing-box rule-set match 回查；真正启动 mihomo 加载 Sukka 两个规则集，
@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { MANIFEST_FILE, MANIFEST_SCHEMA, SUKKA_CLASSICAL_FILE, SUKKA_MIN_DOMAINS, SUKKA_RULESET_FILE, singboxFileOf } from './rules/constants.mjs';
+import { MANIFEST_FILE, MANIFEST_SCHEMA, RULES_CDN_BASE, SUKKA_CLASSICAL_FILE, SUKKA_MIN_DOMAINS, SUKKA_RULESET_FILE, mihomoFileOf, singboxFileOf } from './rules/constants.mjs';
 import { assertMrs, contentLines, looksLikeHtml } from './rules/fetch.mjs';
 import { compareCounts, listFiles, readManifest, sha256, snapshotChanged } from './rules/manifest.mjs';
 import { countDecompiled } from './rules/singbox.mjs';
@@ -49,6 +49,9 @@ export async function verifyStructure(dir) {
   for (const required of [SUKKA_RULESET_FILE, SUKKA_CLASSICAL_FILE]) if (!files[required]) problems.push(`缺少 ${required}`);
   for (const [id, p] of Object.entries(providers)) {
     if (p.singbox !== singboxFileOf(id) || !files[p.singbox]) problems.push(`provider ${id} 没有对应的 ${singboxFileOf(id)}`);
+    // Mihomo 客户端从镜像下载这些规则集，缺了就是 404
+    const remoteMrs = p.format === 'mrs' && typeof p.url === 'string' && !p.url.startsWith(RULES_CDN_BASE);
+    if (remoteMrs && (p.mihomo !== mihomoFileOf(id) || !files[p.mihomo])) problems.push(`provider ${id} 没有镜像 ${mihomoFileOf(id)}`);
   }
 
   for (const [path, f] of Object.entries(files)) {

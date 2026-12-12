@@ -164,7 +164,7 @@ hosts:                               # 上游；本仓库删掉了用不到的 d
 
 ## 4. 规则集
 
-Mihomo 配置里的远程规则集除 `sukka-reject-classical`（text）外都是 `format: mrs`，全部 `interval: 86400`（每天更新）：bett-rules 的经 `fastly.jsdelivr.net` 下载，按路由规则走；本仓库 `rules` 分支的两个 Sukka 规则集经国内镜像 `cdn.jsdmirror.com` 下载，写 `proxy: DIRECT` 直连。表末的 inline 规则集由渲染器生成，内容直接写在配置里，不用下载。大小为 2026-11 的约值。sing-box 配置里每个规则集都换成 `rules` 分支上的 `singbox/<规则源 ID>.srs`（由同一份 mrs 解码后转换，见 README「规则发布」）。
+Mihomo 配置里的远程规则集除 `sukka-reject-classical`（text）外都是 `format: mrs`，全部 `interval: 86400`（每天更新）：全部经本仓库 `rules` 分支的国内镜像 `cdn.jsdmirror.com` 下载，写 `proxy: DIRECT` 直连（bett-rules 的 mrs 由规则快照原样镜像成 `rules/<规则源 ID>.mrs`，渲染器改写下载地址；首次启动不依赖节点）。表末的 inline 规则集由渲染器生成，内容直接写在配置里，不用下载。大小为 2026-11 的约值。sing-box 配置里每个规则集都换成 `rules` 分支上的 `singbox/<规则源 ID>.srs`（由同一份 mrs 解码后转换，见 README「规则发布」）。
 
 | 规则集 | 内容 | 用途 | 来源 |
 | --- | --- | --- | --- |

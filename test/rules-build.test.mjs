@@ -82,6 +82,8 @@ test('构建：Sukka 两个文件在原路径，每个 provider 一份 srs，校
     const opts = { catalogPath: f.catalog, fetchText: f.fetchText, fetchBinary: f.fetchBinary, log: () => {}, allowAnyToolVersion: true };
     const manifest = await buildRules({ outDir: out, ...opts });
     assert.deepEqual(Object.keys(manifest.files), [
+      'rules/demo.mrs',
+      'rules/demo_ip.mrs',
       'rules/sukka-reject-classical.txt',
       'rules/sukka-reject.mrs',
       'singbox/demo.srs',
@@ -91,6 +93,12 @@ test('构建：Sukka 两个文件在原路径，每个 provider 一份 srs，校
     ]);
     assert.equal(manifest.files['singbox/demo.srs'].count, 3);
     assert.equal(manifest.files['singbox/demo_ip.srs'].count, 2);
+    // bett-rules（远程 mrs）原样镜像进 rules/<id>.mrs，字节与上游一致，manifest 里 provider 指向它
+    assert.equal(manifest.files['rules/demo.mrs'].count, 3);
+    assert.equal(manifest.files['rules/demo_ip.mrs'].count, 2);
+    assert.deepEqual(await readFile(join(out, 'rules/demo.mrs')), f.binaries['https://raw.githubusercontent.com/up/rules/meta/demo.mrs']);
+    assert.equal(manifest.providers.demo.mihomo, 'rules/demo.mrs');
+    assert.equal(manifest.providers.demo_ip.mihomo, 'rules/demo_ip.mrs');
     assert.equal(manifest.files['rules/sukka-reject.mrs'].count, SUKKA_MIN_DOMAINS + 51);
     assert.equal(manifest.files['rules/sukka-reject-classical.txt'].count, 152);
     assert.equal(manifest.files['singbox/sukka-reject-classical.srs'].count, 152);

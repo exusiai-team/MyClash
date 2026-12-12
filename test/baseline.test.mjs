@@ -20,7 +20,11 @@ const withIntendedChanges = (expected) => {
   const out = roundTrip(expected);
   assert.equal(out.tun['endpoint-independent-nat'], true, '基线里本来有 endpoint-independent-nat');
   delete out.tun['endpoint-independent-nat'];
-  for (const p of Object.values(out['rule-providers'] ?? {})) if (p.url?.startsWith(RULES_BRANCH_BASE_URL)) p.proxy = 'DIRECT';
+  for (const [id, p] of Object.entries(out['rule-providers'] ?? {})) {
+    // 境外 CDN 上的 mrs（bett-rules）改写成国内镜像的 rules/<id>.mrs，再和 sukka 一样标 DIRECT（与渲染器的 withDirectMirror 一致）
+    if (p.format === 'mrs' && p.url && !p.url.startsWith(RULES_BRANCH_BASE_URL)) p.url = `${RULES_BRANCH_BASE_URL}${encodeURIComponent(id)}.mrs`;
+    if (p.url?.startsWith(RULES_BRANCH_BASE_URL)) p.proxy = 'DIRECT';
+  }
   assert.equal(out['lan-allowed-ips'], undefined, '基线不限来源（内核默认 0.0.0.0/0、::/0）');
   out['lan-allowed-ips'] = LAN_SOURCE_CIDRS;
   assert.equal(out['keep-alive-idle'], undefined, '基线没写 keep-alive-idle（内核按 Go 默认 15 秒）');
