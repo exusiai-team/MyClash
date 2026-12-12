@@ -108,6 +108,13 @@ const freePort = () =>
   });
 
 // 真正启动 mihomo 加载 Sukka 两个规则集（file 类型），从 external-controller 读 ruleCount
+// external-controller 比规则集先起来：provider 已经列出、还没加载完时 ruleCount 是 0、updatedAt 是零值（0001-01-01），
+// 这时的条数不能算。全部加载过才返回 p0、p1… 的条数，否则返回 null。O(n)
+export function loadedCounts(providers, n) {
+  const list = Array.from({ length: n }, (_, i) => providers?.[`p${i}`]);
+  return list.every((p) => p && typeof p.updatedAt === 'string' && !p.updatedAt.startsWith('0001-')) ? list.map((p) => p.ruleCount) : null;
+}
+
 async function mihomoLoadCounts(dir, files, workDir) {
   const port = await freePort();
   const abs = (p) => resolve(dir, p).split('\\').join('/');
@@ -131,21 +138,24 @@ async function mihomoLoadCounts(dir, files, workDir) {
   let stderr = '';
   child.stderr.on('data', (d) => (stderr += d));
   const exited = new Promise((r) => child.once('exit', r));
+  let lastError = '还没有回应';
   try {
     for (let i = 0; i < 60; i++) {
       if (child.exitCode !== null) break;
       try {
         const res = await fetch(`http://127.0.0.1:${port}/providers/rules`, { signal: AbortSignal.timeout(1000) });
         if (res.ok) {
-          const { providers } = await res.json();
-          if (files.every((_, i) => providers[`p${i}`])) return files.map((_, i) => providers[`p${i}`].ruleCount);
-        }
-      } catch {
-        // 还没起来
+          const counts = loadedCounts((await res.json()).providers, files.length);
+          if (counts) return counts;
+          lastError = '规则集还没加载完';
+        } else lastError = `HTTP ${res.status}`;
+      } catch (err) {
+        // 还没起来：记下原因，超时报错时带上
+        lastError = err.message;
       }
       await new Promise((r) => setTimeout(r, 250));
     }
-    throw new Error(`mihomo 没能加载规则集：${stderr.trim().split('\n').slice(-3).join(' ')}`);
+    throw new Error(`mihomo 没能加载规则集（最后一次：${lastError}）：${stderr.trim().split('\n').slice(-3).join(' ')}`);
   } finally {
     child.kill();
     await Promise.race([exited, new Promise((r) => setTimeout(r, 3000))]);
