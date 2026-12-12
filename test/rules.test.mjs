@@ -10,7 +10,7 @@ import { assertMrs, assertRuleText, fetchWithRetry, githubRawUrlOf, looksLikeHtm
 import { buildManifest, compareCounts, manifestText, sha256, snapshotChanged } from '../scripts/rules/manifest.mjs';
 import { convertClassical, convertDomain, convertIpcidr, countDecompiled } from '../scripts/rules/singbox.mjs';
 import { buildSukka, splitSukkaNonIp, sukkaClassicalText } from '../scripts/rules/sukka.mjs';
-import { verifyStructure } from '../scripts/verify-rules.mjs';
+import { loadedCounts, verifyStructure } from '../scripts/verify-rules.mjs';
 import { SUKKA_RULESET_URL } from '../src/policies/providers.js';
 
 test('Sukka 的 non_ip 规则：DOMAIN / DOMAIN-SUFFIX 并进 mrs，其余留给 classical', () => {
@@ -193,6 +193,16 @@ test('有无变化：有上一版 manifest、内容相同且没有多余旧文�
 
 test('manifest 文本不含时间：同样的输入两次生成逐字相同', () => {
   assert.equal(manifestText(manifestOf({ 'a.srs': 1 })), manifestText(manifestOf({ 'a.srs': 1 })));
+});
+
+test('loadedCounts：规则集都加载过才返回条数；列出了但 updatedAt 还是零值（API 先于规则集起来）时返回 null', () => {
+  const loaded = (ruleCount) => ({ ruleCount, updatedAt: '2026-12-13T02:42:33.1656019+08:00' });
+  const pending = { ruleCount: 0, updatedAt: '0001-01-01T00:00:00Z' };
+  assert.deepEqual(loadedCounts({ p0: loaded(106337), p1: loaded(226) }, 2), [106337, 226]);
+  assert.deepEqual(loadedCounts({ p0: loaded(0) }, 1), [0]); // 加载过但是空的：照实返回，由调用方报错
+  assert.equal(loadedCounts({ p0: loaded(5), p1: pending }, 2), null);
+  assert.equal(loadedCounts({ p0: loaded(5) }, 2), null);
+  assert.equal(loadedCounts(undefined, 1), null);
 });
 
 test('结构校验：哈希、多余脚本、HTML、缺 provider 文件', async () => {
