@@ -33,7 +33,7 @@ Worker 的构建、节点名称判断与测试，都依赖 rules 分支上的可
   - `.github/workflows/sync-rules.yml` 调用 `scripts/build-rules.mjs` 与 `scripts/verify-rules.mjs`，产出 `rules/sukka-reject.mrs`、`rules/sukka-reject-classical.txt`（路径不变）、`singbox/<规则源 ID>.srs` 与 `manifest.json`。
   - 校验失败、条数突降或内容没变化都不推送；推送前把线上版本存到 `rules-previous`，`restore` 时两者对调。
   - 不执行任何远程 JS。旧的 `sync-scripts.yml`、`build-overrides.mjs`、`sync-scripts.mjs` 已删除。
-- **内核版本**：`config/engines.json` 记录生成配置所对照的版本，管理页只当「目标版本」展示，不算已在客户端验证。
+- **内核版本**：`config/engines.json` 记录生成配置所对照的版本，只有预发布版：`mihomo`（Prerelease-Alpha 提交号）、`singbox`；更早的内核不在支持范围内（见[只对照最新预发布内核](../feature/2026-12-13-drop-stable-kernel-compat.md)）。CI 构建 .mrs 用的正式版 mihomo 钉在 `scripts/rules/constants.mjs`。管理页只当「目标版本」展示，不算已在客户端验证。版本怎么钉见 [Mihomo 版本钉](../process/2026-12-12-mihomo-version-pin.md)；配置按这些版本的哪些新写法生成见[配置对齐最新预发布内核](../feature/2026-12-12-prerelease-kernel-config.md)。
 
 ## Alternatives considered
 
@@ -55,6 +55,6 @@ Worker 的构建、节点名称判断与测试，都依赖 rules 分支上的可
 
 ## Verification
 
-- `MIHOMO=<1.19.34> SING_BOX=<1.15.0-alpha.18> npm run check`：全部单元测试（含 sing-box check 与冷启动、规则构建、Worker 格式与统计口径）通过，`wrangler deploy --dry-run` 成功。
-- `npm run verify:config`：对完整 Worker 流程生成的 Mihomo 配置跑 `mihomo -t`，对 sing-box 配置跑 `sing-box check`。
+- `MIHOMO=<1.19.34> MIHOMO_ALPHA=<alpha-af0c8cd> SING_BOX=<1.15.0-beta.1> npm run check`（2026-12-13，140 项）：全部单元测试（含 sing-box check 与冷启动、规则构建、Worker 格式与统计口径）通过，`wrangler deploy --dry-run` 成功。
+- `MIHOMO_ALPHA=<alpha-af0c8cd> SING_BOX=<1.15.0-beta.1> npm run verify:config`：对完整 Worker 流程生成的 Mihomo 配置用 Prerelease-Alpha 跑 `mihomo -t`，对 sing-box 配置跑 `sing-box check`，日志里有 warn / error / deprecated 也算失败；两项都通过。
 - `npm run preview:local -- --check`：本机示例源 + wrangler dev 本地模式自检，不调用 GitHub。

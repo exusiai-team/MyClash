@@ -1,4 +1,4 @@
-// Mihomo 节点 → sing-box 出站（按 sing-box 1.15.0-alpha.18 官方文档与源码核对）。
+// Mihomo 节点 → sing-box 出站（按 sing-box 1.15.0-alpha.18 官方文档与源码核对；目标 1.15.0-beta.1 的 option/ 相对 alpha.18 只改了 MASQUE、新增 IKEv2）。
 // 只做无损转换：遇到 sing-box 表达不了、但会改变连接行为的参数，整条节点不收（返回 reason），
 // 不悄悄丢参数生成一个连不上或行为不同的节点。reason 只写字段名和类型，不带服务器、密码等内容。
 
@@ -35,9 +35,14 @@ const TRANSPORT_KEYS = ['network', 'ws-opts', 'h2-opts', 'grpc-opts', 'http-opts
 const PROTOCOL_KEYS = {
   ss: [...COMMON_KEYS, 'cipher', 'password', 'plugin', 'plugin-opts', 'udp-over-tcp', 'udp-over-tcp-version', 'smux', 'client-fingerprint'],
   vmess: [...COMMON_KEYS, ...TLS_KEYS, ...TRANSPORT_KEYS, 'uuid', 'alterId', 'cipher', 'packet-encoding', 'xudp', 'packet-addr', 'global-padding', 'authenticated-length', 'smux'],
-  vless: [...COMMON_KEYS, ...TLS_KEYS, ...TRANSPORT_KEYS, 'uuid', 'flow', 'encryption', 'packet-encoding', 'xudp', 'packet-addr', 'smux'],
+  // alterId、cipher：Xboard 等面板给 vless 也写上（alterId: 0、cipher: auto），Mihomo 的 VlessOption 没有这两个字段、直接忽略，这里同样忽略
+  vless: [...COMMON_KEYS, ...TLS_KEYS, ...TRANSPORT_KEYS, 'uuid', 'flow', 'encryption', 'packet-encoding', 'xudp', 'packet-addr', 'smux', 'alterId', 'cipher'],
   trojan: [...COMMON_KEYS, ...TLS_KEYS, ...TRANSPORT_KEYS, 'password', 'ss-opts', 'smux'],
-  hysteria2: [...COMMON_KEYS, ...TLS_KEYS, 'ports', 'password', 'auth', 'up', 'down', 'obfs', 'obfs-password', 'hop-interval'],
+  // 只列 Mihomo 的 AnyTLSOption 会读的字段；shadow-tls-opts、restls-opts、jls-opts、证书双向认证、disable-reuse 在 sing-box 里没有对应项
+  anytls: [...COMMON_KEYS, 'password', 'sni', 'alpn', 'skip-cert-verify', 'fingerprint', 'client-fingerprint', 'ech-opts', 'client-metadata', 'idle-session-check-interval', 'idle-session-timeout', 'min-idle-session'],
+  // Mihomo 的 SnellOption；client-fingerprint 只给 shadow-tls 等插件用，没有插件时 Mihomo 也不用
+  snell: [...COMMON_KEYS, 'psk', 'version', 'userkey', 'reuse', 'mode', 'obfs-opts', 'client-fingerprint'],
+  hysteria2: [...COMMON_KEYS, ...TLS_KEYS, 'ports', 'password', 'auth', 'up', 'down', 'obfs', 'obfs-password', 'obfs-min-packet-size', 'obfs-max-packet-size', 'bbr-profile', 'hop-interval'],
   tuic: [...COMMON_KEYS, ...TLS_KEYS, 'uuid', 'password', 'token', 'ip', 'heartbeat-interval', 'disable-sni', 'reduce-rtt', 'udp-relay-mode', 'congestion-controller', 'udp-over-stream', 'udp-over-stream-version'],
   http: [...COMMON_KEYS, ...TLS_KEYS, 'username', 'password', 'headers'],
   socks5: [...COMMON_KEYS, 'tls', 'skip-cert-verify', 'fingerprint', 'username', 'password'],
@@ -120,9 +125,9 @@ export function parseMbps(v, field) {
   return Math.max(1, Math.round(mbps));
 }
 
-/** 证书指纹：Mihomo 是十六进制（可带冒号），sing-box 1.15 要 base64 */
+/** 证书指纹：Mihomo 是十六进制（可带冒号），sing-box 要 base64 */
 function fingerprintToBase64(v) {
-  const hex = String(v).replace(/:/g, '').toLowerCase();
+  const hex = String(v).replace(/:/g, '').trim().toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(hex)) fail('invalid fingerprint');
   let bin = '';
   for (let i = 0; i < 64; i += 2) bin += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16));
@@ -186,7 +191,14 @@ function tlsFields(node, { force = false, sniKeys = ['sni', 'servername'] } = {}
   if (node['skip-cert-verify'] === true) tls.insecure = true;
   const alpn = toList(node.alpn);
   if (alpn.length) tls.alpn = alpn;
-  if (!isEmpty(node.fingerprint)) tls.certificate_sha256 = [fingerprintToBase64(node.fingerprint)];
+  // Mihomo 的 fingerprint 是整张证书的 SHA-256 → certificate_sha256（1.15.0-alpha.7 起；1.14 只有公钥指纹，值不同）。
+  // sing-box 只比对叶子证书（common/tls/std_client.go 的 VerifyPinnedCertificate），Mihomo 指纹对上中间 / 根证书也认：
+  // 钉 CA 的节点在 sing-box 上会握手失败（不会放宽校验）
+  if (!isEmpty(node.fingerprint)) {
+    // sing-box 不许指纹与 certificate / certificate_path 同时出现（std_client.go），启动会报错：不收
+    if (!isEmpty(node['ca-str']) || !isEmpty(node.ca)) fail('fingerprint with ca');
+    tls.certificate_sha256 = [fingerprintToBase64(node.fingerprint)];
+  }
   if (!isEmpty(node['ca-str'])) tls.certificate = String(node['ca-str']);
   else if (!isEmpty(node.ca)) tls.certificate_path = String(node.ca);
 
@@ -389,6 +401,64 @@ const converters = {
     return out;
   },
 
+  anytls(node) {
+    if (isEmpty(node.password)) fail('missing password');
+    // sing-box 的 anytls 出站固定支持 TCP 与 UDP（UDP 走 UoT），没有只放 TCP 的写法；Mihomo 没写 udp: true 就不转发 UDP，行为不同，不收
+    if (node.udp !== true) fail('anytls without udp');
+    const out = { type: 'anytls', ...serverFields(node), password: String(node.password) };
+    const seconds = (k) => {
+      const n = Number(node[k]);
+      if (!Number.isInteger(n) || n < 0) fail(`invalid ${k}`);
+      return `${n}s`;
+    };
+    if (!isEmpty(node['idle-session-check-interval'])) out.idle_session_check_interval = seconds('idle-session-check-interval');
+    if (!isEmpty(node['idle-session-timeout'])) out.idle_session_timeout = seconds('idle-session-timeout');
+    if (!isEmpty(node['min-idle-session'])) {
+      const n = Number(node['min-idle-session']);
+      if (!Number.isInteger(n) || n < 0) fail('invalid min-idle-session');
+      out.min_idle_session = n;
+    }
+    if (!isEmpty(node['client-metadata'])) out.client_metadata = String(node['client-metadata']);
+    out.tls = tlsFields(node, { force: true, sniKeys: ['sni'] });
+    return out;
+  },
+
+  // Snell（sing-box 1.14.0 起）：sing-box 只有 v4（v5 的线上协议与 v4 相同，不含 QUIC 代理）和 v6
+  snell(node) {
+    if (isEmpty(node.psk)) fail('missing psk');
+    // Mihomo 没写 version 时按 v1；v5 服务端兼容 v4 客户端，Mihomo 自己也把 v5 当 v4 连
+    const raw = Number(node.version ?? 1);
+    const version = raw === 5 ? 4 : raw;
+    if (version !== 4 && version !== 6) fail('unsupported snell version');
+    const out = { type: 'snell', ...serverFields(node), version, psk: String(node.psk), ...tcpOnly(node) };
+    if (node.reuse === true) out.reuse = true;
+    const obfs = node['obfs-opts'] ?? {};
+    if (typeof obfs !== 'object' || Array.isArray(obfs)) fail('invalid obfs-opts');
+    const mode = obfs.mode ?? '';
+    if (version === 4) {
+      // 以下两项 Mihomo 也只认 v6，v4 带上它会报错
+      if (!isEmpty(node.userkey)) fail('userkey without snell v6');
+      if (!isEmpty(node.mode)) fail('mode without snell v6');
+      for (const k of Object.keys(obfs)) if (!['mode', 'host'].includes(k) && !isEmpty(obfs[k])) fail(`unsupported obfs-opts.${k}`);
+      if (mode === 'http' || mode === 'tls') {
+        out.obfs_mode = mode;
+        // Mihomo 的默认 host 是 bing.com，写明
+        out.obfs_host = String(obfs.host || 'bing.com');
+      } else if (mode !== '') fail('unsupported obfs-opts.mode');
+      return out;
+    }
+    // v6 去掉了 simple-obfs，shadow-tls 等插件 sing-box 没有
+    if (!isEmpty(obfs)) fail('obfs-opts with snell v6');
+    const psk = new TextEncoder().encode(String(node.psk)).length;
+    if (psk < 12 || psk > 255) fail('invalid psk');
+    if (!isEmpty(node.userkey)) out.userkey = String(node.userkey);
+    if (!isEmpty(node.mode)) {
+      if (!['default', 'unshaped', 'unsafe-raw'].includes(node.mode)) fail('unsupported mode');
+      out.mode = node.mode;
+    }
+    return out;
+  },
+
   hysteria2(node) {
     const password = node.password ?? node.auth;
     if (isEmpty(password)) fail('missing password');
@@ -418,8 +488,22 @@ const converters = {
     if (!isEmpty(node.up)) out.up_mbps = parseMbps(node.up, 'up');
     if (!isEmpty(node.down)) out.down_mbps = parseMbps(node.down, 'down');
     if (!isEmpty(node.obfs)) {
-      if (node.obfs !== 'salamander') fail('unsupported obfs');
-      out.obfs = { type: 'salamander', password: String(node['obfs-password'] ?? '') };
+      if (node.obfs !== 'salamander' && node.obfs !== 'gecko') fail('unsupported obfs');
+      out.obfs = { type: node.obfs, password: String(node['obfs-password'] ?? '') };
+      // gecko（1.14.0）的包长上下限；salamander 用不到，Mihomo 也忽略
+      if (node.obfs === 'gecko') {
+        for (const [k, field] of [['obfs-min-packet-size', 'min_packet_size'], ['obfs-max-packet-size', 'max_packet_size']]) {
+          if (isEmpty(node[k])) continue;
+          const n = Number(node[k]);
+          if (!Number.isInteger(n) || n <= 0) fail(`invalid ${k}`);
+          out.obfs[field] = n;
+        }
+      }
+    }
+    // BBR 档位（1.14.0）：只在没写带宽、走 BBR 时起作用，Mihomo 同样
+    if (!isEmpty(node['bbr-profile'])) {
+      if (!['standard', 'conservative', 'aggressive'].includes(node['bbr-profile'])) fail('unsupported bbr-profile');
+      out.bbr_profile = node['bbr-profile'];
     }
     out.password = String(password);
     out.tls = tlsFields(node, { force: true });
@@ -512,6 +596,9 @@ export function convertNode(node) {
     checkKeys(node, type);
     const body = convert(node);
     const dial = dialFields(node);
+    // sing-box 的 anytls 出站拒绝 tcp_fast_open（1.15.0-beta.1 源码 protocol/anytls/outbound.go 第 53 行，启动报错）。
+    // TFO 只省一次往返，不影响能否连通，按调优字段处理
+    if (type === 'anytls') delete dial.tcp_fast_open;
     return { ok: true, outbound: { ...body, tag: node.name, ...dial } };
   } catch (e) {
     if (e instanceof Unsupported) return { ok: false, reason: e.message };

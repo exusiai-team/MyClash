@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseSubscription, parseUri, mergeSubscriptions, sumUserinfo, parseUserinfo, isExpired, isExhausted, detectAirportName, shortName, nameConflicts, safePrefix, extractRate, filterProxies, dumpYaml, GROUP_NAME } from '../src/parse.js';
 import { nameFilters, regionRegexes, excludeFilter, CLASSES, LEGACY_NAME_GUARDS } from '../src/policies/regions.js';
 import { BASE_TEST_INTERVAL, BASE_TEST_URL, DIRECT_TEST_URL, TEST_URLS } from '../src/policies/testing.js';
-import { SUKKA_CLASSICAL_URL, SUKKA_RULESET_URL } from '../src/policies/providers.js';
+import { RULES_BRANCH_BASE_URL, SUKKA_CLASSICAL_URL, SUKKA_RULESET_URL } from '../src/policies/providers.js';
 import { AI_CHAIN } from '../src/policies/services.js';
 import { AI_CHAIN_GROUPS_KEY, AI_CHAIN_KEY, BESTIP_KEY } from '../src/core/meta.js';
 import generateMihomo from '../src/renderers/mihomo/index.js';
@@ -490,12 +490,13 @@ test(`Mihomo：IPv6 节点组加进默认代理`, () => {
 test(`Mihomo：日志级别 warning，本机 xray / sing-box 最先直连`, () => {
   const out = runScript();
   assert.equal(out['log-level'], 'warning');
-  assert.deepEqual([...out.rules.slice(0, 4)], [
-    'PROCESS-NAME,xray.exe,直连',
-    'PROCESS-NAME,sing-box.exe,直连',
-    'PROCESS-NAME,xray,直连',
-    'PROCESS-NAME,sing-box,直连',
-  ]);
+  // 四条进程规则收成一个 inline 规则集，排在最前面
+  assert.equal(out.rules[0], 'RULE-SET,process-直连,直连');
+  assert.deepEqual(out['rule-providers']['process-直连'], {
+    type: 'inline',
+    behavior: 'classical',
+    payload: ['PROCESS-NAME,xray.exe', 'PROCESS-NAME,sing-box.exe', 'PROCESS-NAME,xray', 'PROCESS-NAME,sing-box'],
+  });
 });
 
 test(`Mihomo：代理服务器域名与 DNS 本身用两个 DoH 解析`, () => {
@@ -543,9 +544,25 @@ test(`Mihomo：开启 sniffer，目标地址换成嗅探到的域名`, () => {
   assert.ok(!sniffer['skip-dst-address'].some((c) => c.startsWith('198.18.')));
 });
 
-test(`Mihomo：TUN 端点无关 NAT，屏蔽代理 QUIC，generate_204 测速要求回 204`, () => {
+test('Mihomo：本仓库 rules 分支（国内镜像）的规则集直连下载，bett-rules 照旧按规则走', () => {
+  // 只看要下载的规则集；inline 规则集写在配置里，不下载
+  const all = Object.values(runScript()['rule-providers']);
+  for (const p of all.filter((p) => p.type === 'inline')) assert.ok(!('url' in p) && !('proxy' in p));
+  const providers = all.filter((p) => p.type === 'http');
+  const mirror = providers.filter((p) => p.url.startsWith(RULES_BRANCH_BASE_URL));
+  assert.deepEqual(mirror.map((p) => p.url).sort(), [SUKKA_CLASSICAL_URL, SUKKA_RULESET_URL].sort());
+  for (const p of mirror) assert.equal(p.proxy, 'DIRECT');
+  for (const p of providers.filter((p) => !p.url.startsWith(RULES_BRANCH_BASE_URL))) assert.ok(!('proxy' in p), p.url);
+});
+
+test(`Mihomo：TUN 用 mips 栈与 bbr3，屏蔽代理 QUIC，generate_204 测速要求回 204`, () => {
   const out = runScript();
-  assert.equal(out.tun['endpoint-independent-nat'], true);
+  // congestion-controller 只对 mips 栈生效
+  assert.equal(out.tun.stack, 'mips');
+  assert.equal(out.tun['congestion-controller'], 'bbr3');
+  // 内核 v1.19.10 起 UDP 总是端点无关 NAT，这一项不再被读取；dns-mode 留空即 Windows / Linux 的 hijack
+  assert.ok(!('endpoint-independent-nat' in out.tun));
+  assert.ok(!('dns-mode' in out.tun));
   const quic = out.rules.findIndex((r) => r.startsWith('AND,((NETWORK,UDP),(DST-PORT,443)'));
   assert.ok(quic !== -1);
   assert.ok(out.rules[quic].endsWith(',REJECT'));

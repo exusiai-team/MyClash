@@ -5,8 +5,8 @@ import { convertNode } from './outbound.js';
 import { renderPlan } from './render.js';
 
 export { convertNode } from './outbound.js';
-export { renderPlan, srsUrl, SRS_BASE_URL } from './render.js';
-export { translateRules, parseRule } from './rules.js';
+export { renderPlan, ruleSetEntries, srsUrl, SRS_BASE_URL } from './render.js';
+export { translateRules, parseRule, mergeAdjacentRules } from './rules.js';
 
 /**
  * 剔除 sing-box 转不了的节点，以及 dialer-proxy 指向被剔除节点的节点（链式失去前置时不改成直连，

@@ -1,9 +1,11 @@
 // 规则发布的常量：上游地址、输出路径、发布地址、内核版本与防护阈值。
 // 规则快照只放规则文件与 manifest.json，不放任何脚本（没有全量版，也不执行远程 JS）。
 
-// 构建与校验用的内核版本（CI 下载这两个官方二进制；本地用别的版本要显式加 --any-tool-version）
+// 构建与校验用的内核版本（CI 下载这两个官方二进制；本地用别的版本要显式加 --any-tool-version）。
+// mihomo 只是构建 .mrs 的工具，用正式版：Prerelease-Alpha 每次更新整批替换下载文件，CI 钉不住；同一份规则两者转出的
+// .mrs 字节相同。生成的配置只对照 config/engines.json 的 Prerelease-Alpha，不再兼顾正式版。
 export const MIHOMO_VERSION = 'v1.19.34';
-export const SING_BOX_VERSION = '1.15.0-alpha.18';
+export const SING_BOX_VERSION = '1.15.0-beta.1';
 
 // 规则快照发布在本仓库 rules 分支，客户端经 CDN 下载
 export const RULES_REPO = 'exusiai-team/MyClash';

@@ -57,8 +57,8 @@ fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。�
 
 | 订阅链接 | 输出 | 适用 |
 | --- | --- | --- |
-| `/sub/<TOKEN>?format=mihomo` | Mihomo YAML 完整配置（分组、规则、DNS、TUN） | Clash Verge Rev、Mihomo Party、FlClash、Bettbox 等；分流组：Google、NovelAI、AI、Apple、AdBlock |
-| `/sub/<TOKEN>?format=singbox` | sing-box JSON 完整配置（目标版本见 `config/engines.json`） | sing-box 官方客户端（SFA / SFI / SFM）；转换规则与限制见 [docs/singbox.md](docs/singbox.md) |
+| `/sub/<TOKEN>?format=mihomo` | Mihomo YAML 完整配置（分组、规则、DNS、TUN；写法只对照 `config/engines.json` 的 Mihomo Prerelease-Alpha，不兼顾正式版内核：客户端请用 Prerelease-Alpha 内核，正式版内核不再测试、不保证能用） | Clash Verge Rev、Mihomo Party、FlClash、Bettbox 等；分流组：Google、NovelAI、AI、Apple、AdBlock |
+| `/sub/<TOKEN>?format=singbox` | sing-box JSON 完整配置（只对照 `config/engines.json` 的 sing-box 预发布版，不兼顾更早的内核：正式版 1.14.x 遇到带 `fingerprint` 的节点会整份 FATAL，见 [docs/singbox.md](docs/singbox.md)） | sing-box 官方客户端（SFA / SFI / SFM）；转换规则与限制见 [docs/singbox.md](docs/singbox.md) |
 | `/sub/<TOKEN>?format=shadowrocket` | 小火箭的 base64 节点链接 | iPhone 小火箭，分流另导入 `/shadowrocket.conf`，见下方「iPhone：小火箭」 |
 | `/sub/<TOKEN>?format=raw` | 只合并节点的 YAML（原本的样子） | 想在客户端自己加脚本覆写（`/script.js`）时用；best-ip 每天来拿的节点也是这份 |
 | `/sub/<TOKEN>?format=auto` | 按 User-Agent：小火箭 → 小火箭格式，sing-box → JSON，Mihomo / Clash → YAML，其他（含浏览器）→ 原始订阅 | 同一个链接给多种客户端；管理页默认生成这种链接 |
@@ -97,9 +97,11 @@ fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。�
   原本 114 总是先回，DoT / DoH 连接还没建好就被取消，每次记一条 `dial DIRECT ... operation was canceled`，测速时成簇刷屏；DoH 连接可复用，本机实测 warning 归零、解析也更快。
   `hosts` 里原本给 `doh.pub` 写死的 IP 用不到了，一并删掉。完整的 DNS 设置见 [FEATURES.md](FEATURES.md#3-dns)
 - 开启 sniffer（原版没有，mihomo 默认关闭）：fake-ip 只能还原走系统 DNS 的连接，浏览器的安全 DNS、自带 DoH 的 App、直接连 IP 的流量进来只有 IP，`ai`、`google` 等域名规则全部失效。嗅探 HTTP / TLS / QUIC，目标地址换成嗅探到的域名（`override-destination: true`），由 mihomo 重新解析：浏览器安全 DNS 经代理查到的是 B 站等国内站的海外 CDN IP，原样直连会很慢。HTTP 只匹配不改地址；局域网与保留地址不嗅探，向日葵、小米设备跳过
-- TUN 开启 `endpoint-independent-nat`（游戏、P2P 的 NAT 类型更好）；打开上游的「屏蔽代理 QUIC」：节点多是 TCP 协议，QUIC 经代理常连不上，拒绝后浏览器马上退回 TCP；测速网址是 `generate_204` 的组要求回 204，劫持页、认证页不算通
+- TUN 不写 `endpoint-independent-nat`：mihomo v1.19.10 起 TUN 的 UDP 总是端点无关 NAT（游戏、P2P 的 NAT 类型本来就好），这一项不再被读取；打开上游的「屏蔽代理 QUIC」：节点多是 TCP 协议，QUIC 经代理常连不上，拒绝后浏览器马上退回 TCP；测速网址是 `generate_204` 的组要求回 204，劫持页、认证页不算通
 - 「geolocation-!cn」之后加 `RULE-SET,cn,直连`：bett-rules 的 `geolocation-cn` 缺了 B 站、腾讯、阿里、京东、字节等 34 家的域名（上游转换工具把 v2fly 的 `include:xxx @-!cn` 整份丢掉，见 [meta-rules-dat#180](https://github.com/MetaCubeX/meta-rules-dat/issues/180)），平时靠 `cn_ip` 兜底；浏览器安全 DNS 解析到海外 CDN（如 B 站 `ov-gotcha` 节点）时就落到「漏网之鱼」走代理。`cn` 规则集里有这些域名，排在分流组与国外域名之后，只接住剩下的国内域名
 - 广告规则排在「私有网络直连」之后、国内直连（`geolocation-cn`）之前（原版排在所有规则最前面，连本机代理核心直连、私有网络直连都在它后面）。`geolocation-cn` 按 `baidu.com`、`miui.com` 等整个域名后缀匹配，排在它后面的话国内厂商的广告、统计与小米反诈域名（如 `hm.baidu.com`、`flash.sec.miui.com`）先被直连，到不了 AdBlock。AdBlock 关闭或极简模式时不加这条规则
+- 规则用 Mihomo Prerelease-Alpha 文档里的新写法，命中结果与逐条写相同：相邻、去往同一个组的零散规则收进 `type: inline` 规则集（如本机代理核心直连的 4 条 `PROCESS-NAME` 收成 `process-直连`），`fake-ip-filter` 改用规则模式（`fake-ip-filter-mode: rule`，mihomo v1.19.19 起）。sing-box 的对应写法见 [docs/singbox.md](docs/singbox.md)
+- 本仓库 `rules` 分支的规则集（国内镜像 `cdn.jsdmirror.com`）写 `proxy: DIRECT` 直连下载：不写时下载也按路由规则走，冷启动时规则集还没加载，请求落到「漏网之鱼」，经境外节点去拉国内镜像。bett-rules 的规则集照旧按路由规则下载
 - 自动选择组（url-test）只看延迟，所以：
   - 不选 HTTP / SOCKS5 节点（`exclude-type: DIRECT|Http|Socks5`）：机场混进来的这类节点多是公开代理，有的还是明文
   - 不选高倍率与「勿跑大流量」节点（`exclude-filter`）：倍率沿用原版「高倍率节点」组的判断，「高倍率节点-自动选择」本身不排除；手动选择组照样列出这些节点
@@ -113,7 +115,7 @@ GitHub Actions「发布规则快照」（`.github/workflows/sync-rules.yml`，�
 - `singbox/<规则源 ID>.srs`：规划里每个规则源一份 sing-box 二进制规则集，内容由同一份 mrs 经 mihomo 解码后转换，与 Mihomo 加载的一致
 - `manifest.json`：每个文件的大小、SHA-256、规则条数与内核版本
 
-发布的防护：上游抓取失败、拿到 HTML 或空内容、条数不够、转换或内核回读不一致、文件消失、条数比上一版突降（阈值见 `scripts/rules/constants.mjs`）任一发生就不推送，线上保持原样；内容没变化不推送；推送用 `--force-with-lease`，期间 `rules` 被改过就失败。每次推送前把线上当前版本存到 `rules-previous` 分支，每次构建的快照另存为 Actions artifact 30 天。CI 下载固定版本的官方 mihomo 与 sing-box（与 `config/engines.json` 一致），版本不符直接失败。
+发布的防护：上游抓取失败、拿到 HTML 或空内容、条数不够、转换或内核回读不一致、文件消失、条数比上一版突降（阈值见 `scripts/rules/constants.mjs`）任一发生就不推送，线上保持原样；内容没变化不推送；推送用 `--force-with-lease`，期间 `rules` 被改过就失败。每次推送前把线上当前版本存到 `rules-previous` 分支，每次构建的快照另存为 Actions artifact 30 天。CI 下载固定版本的官方 mihomo 正式版与 sing-box（版本见 `scripts/rules/constants.mjs`），版本不符直接失败。mihomo 正式版只是构建 .mrs 的工具：Prerelease-Alpha 每次更新都替换整批下载文件，CI 钉不住；同一份规则它与正式版转出的 mrs 字节相同。生成的配置只对照 `config/engines.json` 的 Mihomo Prerelease-Alpha 与 sing-box 预发布版，在本机用 `verify:config` 校验。
 
 **首发**（第一次部署这个版本时做一次）：
 
@@ -330,12 +332,12 @@ npm install
 npm test                 # 单元测试（先由 scripts/build-standalone.mjs 生成 public/script.js 与 public/shadowrocket.conf）
 npm run check            # 单元测试 + wrangler deploy --dry-run
 npm run preview:local    # 本机预览，见下方
-MIHOMO=<mihomo 路径> SING_BOX=<sing-box 路径> npm run verify:config   # 用真实内核检查生成的配置
+MIHOMO_ALPHA=<mihomo Prerelease-Alpha 路径> SING_BOX=<sing-box 路径> npm run verify:config   # 用真实内核检查生成的配置
 MIHOMO=… SING_BOX=… npm run build:rules -- --out rules-out           # 本机构建规则快照
 MIHOMO=… SING_BOX=… npm run verify:rules -- rules-out                # 校验规则快照
 ```
 
-设了 `MIHOMO`、`SING_BOX`（版本须与 `config/engines.json` 一致）时，`npm test` 还会跑需要内核的测试（sing-box check 与无特权冷启动、规则构建）；没设就跳过这些测试。`verify:config` 走完整的 Worker 流程（本机模拟订阅 → 合并 → best-ip 标签 → AI 链式），对生成的 Mihomo 配置跑 `mihomo -t`、sing-box 配置跑 `sing-box check`；没设或版本不符的内核标为「未验证」并以非零退出。
+设了内核变量时，`npm test` 还会跑需要内核的测试，没设就跳过：`MIHOMO_ALPHA`（Prerelease-Alpha）跑 Mihomo `-t`，`SING_BOX` 跑 sing-box check 与无特权冷启动，这两个的版本须与 `config/engines.json` 一致，不一致算失败；`MIHOMO`（正式版，版本见 `scripts/rules/constants.mjs`）与 `SING_BOX` 一起跑规则构建。`verify:config` 走完整的 Worker 流程（本机模拟订阅 → 合并 → best-ip 标签 → AI 链式），对生成的 Mihomo 配置用 Prerelease-Alpha（`MIHOMO_ALPHA`）跑 `mihomo -t`、sing-box 配置跑 `sing-box check`；日志里有 warn / error / deprecated 也算失败；没设或版本不符的内核标为「未验证」并以非零退出。
 
 **本机预览**：`npm run preview:local` 在 `http://127.0.0.1:8790/demo.yaml` 提供脱敏的示例订阅源，并用 wrangler dev 的本地模式在 `http://127.0.0.1:8787/`（被占用就往后找）跑真实的 Worker 与管理页：
 
@@ -372,7 +374,7 @@ MIHOMO=… SING_BOX=… npm run verify:rules -- rules-out                # 校�
 | `src/rocket.js` | 小火箭的节点链接 |
 | `src/cache.js` | 代抓缓存的 KV 键名 |
 | `src/bestip.js` | best-ip 实测标签：KV 键名、节点指纹、结果精简与挂标签 |
-| `config/engines.json` | 生成配置对照的 Mihomo / sing-box 版本 |
+| `config/engines.json` | 生成配置对照的内核版本，只有预发布版：Mihomo Prerelease-Alpha 的提交号（`mihomo`）、sing-box（`singbox`）。规则构建用的内核版本在 `scripts/rules/constants.mjs` |
 | `public/index.html` | 管理页 |
 | `public/script.js`、`public/shadowrocket.conf` | 生成物（不进 git），由 `scripts/build-standalone.mjs` 离线生成，`npm test` 与 wrangler 构建前自动执行 |
 | `scripts/build-rules.mjs`、`scripts/verify-rules.mjs`、`scripts/rules/` | 构建与校验规则快照（`rules` 分支的内容） |

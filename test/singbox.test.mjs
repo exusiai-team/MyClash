@@ -1,7 +1,7 @@
 // sing-box 原生渲染器：节点转换、规则翻译、组渲染与端到端生成（不需要内核二进制）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import generateSingbox, { convertNode, filterCompatible, parseRule, renderPlan, srsUrl, translateRules } from '../src/renderers/singbox/index.js';
+import generateSingbox, { convertNode, filterCompatible, mergeAdjacentRules, parseRule, renderPlan, ruleSetEntries, srsUrl, SRS_BASE_URL, translateRules } from '../src/renderers/singbox/index.js';
 
 const UUID = '00000000-0000-4000-8000-000000000001';
 const ok = (node) => {
@@ -97,6 +97,22 @@ test('vmess / vless：TLS、uTLS、REALITY、传输层与证书指纹', () => {
   assert.match(reason({ name: 'x', type: 'vless', server: 'a', port: 443, uuid: UUID, encryption: 'mlkem768x25519plus.native.0rtt.x' }), /encryption/);
   assert.match(reason({ name: 'x', type: 'vless', server: 'a', port: 443, uuid: UUID, network: 'xhttp' }), /network xhttp/);
   assert.match(reason({ name: 'x', type: 'vmess', server: 'a', port: 443, uuid: UUID, tls: true, fingerprint: 'zz' }), /fingerprint/);
+  // 整张证书指纹 → certificate_sha256（1.15.0-alpha.7 起）；sing-box 不许它与 certificate / certificate_path 同时出现
+  assert.deepEqual(ok({ name: 'x', type: 'trojan', server: 'a', port: 443, password: 'p', fingerprint: 'ab'.repeat(32) }).tls.certificate_sha256, [Buffer.alloc(32, 0xab).toString('base64')]);
+  assert.equal(reason({ name: 'x', type: 'trojan', server: 'a', port: 443, password: 'p', fingerprint: 'ab'.repeat(32), ca: 'ca.pem' }), 'fingerprint with ca');
+  assert.equal(reason({ name: 'x', type: 'vmess', server: 'a', port: 443, uuid: UUID, tls: true, fingerprint: 'ab'.repeat(31) }), 'invalid fingerprint');
+
+  // Xboard 给 vless 也写 alterId: 0、cipher: auto；Mihomo 的 VlessOption 没有这两个字段，忽略
+  const xb = ok({ name: 'xb', type: 'vless', server: 'a.invalid', port: 443, uuid: UUID, alterId: 0, cipher: 'auto', udp: true, tls: true, servername: 's.invalid', 'skip-cert-verify': false, 'client-fingerprint': 'chrome', flow: null, network: 'ws', 'ws-opts': { path: '/v', headers: { Host: 'h.invalid' } } });
+  assert.deepEqual(xb, {
+    type: 'vless',
+    tag: 'xb',
+    server: 'a.invalid',
+    server_port: 443,
+    uuid: UUID,
+    tls: { enabled: true, server_name: 's.invalid', utls: { enabled: true, fingerprint: 'chrome' } },
+    transport: { type: 'ws', path: '/v', headers: { Host: 'h.invalid' } },
+  });
 });
 
 test('trojan / hysteria2 / tuic / http / socks5', () => {
@@ -113,6 +129,13 @@ test('trojan / hysteria2 / tuic / http / socks5', () => {
   assert.equal(hy.hop_interval_max, '30s');
   assert.deepEqual(hy.obfs, { type: 'salamander', password: 'o' });
   assert.equal(ok({ name: 'h', type: 'hysteria2', server: 'a', port: 1, password: 'p', up: '10 MB/s' }).up_mbps, 80);
+  // gecko 混淆与 BBR 档位（1.14.0）
+  const gk = ok({ name: 'g', type: 'hysteria2', server: 'a', port: 1, password: 'p', obfs: 'gecko', 'obfs-password': 'o', 'obfs-min-packet-size': 600, 'obfs-max-packet-size': 1100, 'bbr-profile': 'aggressive' });
+  assert.deepEqual(gk.obfs, { type: 'gecko', password: 'o', min_packet_size: 600, max_packet_size: 1100 });
+  assert.equal(gk.bbr_profile, 'aggressive');
+  assert.deepEqual(ok({ name: 's', type: 'hysteria2', server: 'a', port: 1, password: 'p', obfs: 'salamander', 'obfs-password': 'o', 'obfs-min-packet-size': 600 }).obfs, { type: 'salamander', password: 'o' });
+  assert.equal(reason({ name: 'g', type: 'hysteria2', server: 'a', port: 1, password: 'p', 'bbr-profile': 'turbo' }), 'unsupported bbr-profile');
+  assert.equal(reason({ name: 'g', type: 'hysteria2', server: 'a', port: 1, password: 'p', obfs: 'gecko', 'obfs-password': 'o', 'obfs-max-packet-size': -1 }), 'invalid obfs-max-packet-size');
 
   const tu = ok({ name: 'u', type: 'tuic', server: 'tuic.invalid', port: 443, uuid: UUID, password: 'p', ip: '192.0.2.5', 'heartbeat-interval': 10000, 'reduce-rtt': true, 'udp-relay-mode': 'quic', 'congestion-controller': 'bbr', alpn: ['h3'], 'max-open-streams': 100 });
   assert.equal(tu.server, '192.0.2.5');
@@ -127,6 +150,54 @@ test('trojan / hysteria2 / tuic / http / socks5', () => {
   const s5 = ok({ name: 's', type: 'socks5', server: 'a', port: 1080, udp: true });
   assert.deepEqual(s5, { type: 'socks', tag: 's', server: 'a', server_port: 1080, version: '5' });
   assert.match(reason({ name: 's', type: 'socks5', server: 'a', port: 1080, tls: true }), /tls/);
+});
+
+test('anytls：TLS 必开、会话参数换成时长、UDP 与 TFO 的差异', () => {
+  const at = ok({ name: 'at', type: 'anytls', server: 'at.invalid', port: 443, password: 'p', udp: true, sni: 's.invalid', 'skip-cert-verify': true, 'client-fingerprint': 'chrome', alpn: ['h2'], 'idle-session-check-interval': 30, 'idle-session-timeout': 60, 'min-idle-session': 2, 'client-metadata': 'm' });
+  assert.deepEqual(at, {
+    type: 'anytls',
+    tag: 'at',
+    server: 'at.invalid',
+    server_port: 443,
+    password: 'p',
+    idle_session_check_interval: '30s',
+    idle_session_timeout: '60s',
+    min_idle_session: 2,
+    client_metadata: 'm',
+    tls: { enabled: true, server_name: 's.invalid', insecure: true, alpn: ['h2'], utls: { enabled: true, fingerprint: 'chrome' } },
+  });
+  // 没写 sni 时 sing-box 与 Mihomo 都拿 server 当 SNI
+  assert.deepEqual(ok({ name: 'b', type: 'anytls', server: 'b.invalid', port: 1, password: 'p', udp: true }).tls, { enabled: true });
+  // sing-box 的 anytls 拒绝 tcp_fast_open，TFO 只是省一次往返，丢掉；其他拨号字段照常
+  const tfo = ok({ name: 'c', type: 'anytls', server: 'c', port: 1, password: 'p', udp: true, tfo: true, 'dialer-proxy': 'relay' });
+  assert.equal(tfo.tcp_fast_open, undefined);
+  assert.equal(tfo.detour, 'relay');
+  // sing-box 的 anytls 总会转发 UDP（UoT），表达不了 Mihomo 的「没开 UDP」
+  assert.equal(reason({ name: 'd', type: 'anytls', server: 'd', port: 1, password: 'p' }), 'anytls without udp');
+  assert.equal(reason({ name: 'e', type: 'anytls', server: 'e', port: 1, udp: true }), 'missing password');
+  assert.equal(reason({ name: 'f', type: 'anytls', server: 'f', port: 1, password: 'p', udp: true, 'disable-reuse': true }), 'unsupported field disable-reuse');
+  assert.equal(reason({ name: 'g', type: 'anytls', server: 'g', port: 1, password: 'p', udp: true, 'shadow-tls-opts': { password: 'x' } }), 'unsupported field shadow-tls-opts');
+  assert.equal(reason({ name: 'h', type: 'anytls', server: 'h', port: 1, password: 'p', udp: true, 'idle-session-timeout': 'soon' }), 'invalid idle-session-timeout');
+  assert.equal(ok({ name: 'i', type: 'anytls', server: 'i', port: 1, password: 'p', udp: true, fingerprint: 'ab'.repeat(32) }).tls.certificate_sha256.length, 1);
+});
+
+test('snell：v4（v5 按 v4）带 obfs、v6 带 mode 与 userkey，其他版本不收', () => {
+  const v4 = ok({ name: 's4', type: 'snell', server: 's.invalid', port: 443, psk: 'k', version: 4, udp: true, reuse: true, 'obfs-opts': { mode: 'http' } });
+  assert.deepEqual(v4, { type: 'snell', tag: 's4', server: 's.invalid', server_port: 443, version: 4, psk: 'k', reuse: true, obfs_mode: 'http', obfs_host: 'bing.com' });
+  const v5 = ok({ name: 's5', type: 'snell', server: 's.invalid', port: 443, psk: 'k', version: 5, 'obfs-opts': { mode: 'tls', host: 'h.invalid' } });
+  assert.deepEqual([v5.version, v5.obfs_mode, v5.obfs_host, v5.network], [4, 'tls', 'h.invalid', 'tcp']);
+  const v6 = ok({ name: 's6', type: 'snell', server: 's.invalid', port: 443, psk: 'twelve-bytes', version: 6, userkey: 'u', mode: 'unshaped', udp: true, 'client-fingerprint': 'chrome' });
+  assert.deepEqual(v6, { type: 'snell', tag: 's6', server: 's.invalid', server_port: 443, version: 6, psk: 'twelve-bytes', userkey: 'u', mode: 'unshaped' });
+  // Mihomo 不写 version 按 v1；v1–v3 sing-box 没有
+  assert.equal(reason({ name: 'a', type: 'snell', server: 'a', port: 1, psk: 'k' }), 'unsupported snell version');
+  assert.equal(reason({ name: 'a', type: 'snell', server: 'a', port: 1, psk: 'k', version: 3 }), 'unsupported snell version');
+  assert.equal(reason({ name: 'a', type: 'snell', server: 'a', port: 1, version: 4 }), 'missing psk');
+  assert.equal(reason({ name: 'a', type: 'snell', server: 'a', port: 1, psk: 'k', version: 4, userkey: 'u' }), 'userkey without snell v6');
+  assert.equal(reason({ name: 'a', type: 'snell', server: 'a', port: 1, psk: 'k', version: 4, 'obfs-opts': { mode: 'shadow-tls', password: 'x' } }), 'unsupported obfs-opts.password');
+  assert.equal(reason({ name: 'a', type: 'snell', server: 'a', port: 1, psk: 'k', version: 4, 'obfs-opts': { mode: 'restls' } }), 'unsupported obfs-opts.mode');
+  assert.equal(reason({ name: 'a', type: 'snell', server: 'a', port: 1, psk: 'twelve-bytes', version: 6, 'obfs-opts': { mode: 'http' } }), 'obfs-opts with snell v6');
+  assert.equal(reason({ name: 'a', type: 'snell', server: 'a', port: 1, psk: 'short', version: 6 }), 'invalid psk');
+  assert.equal(reason({ name: 'a', type: 'snell', server: 'a', port: 1, psk: 'twelve-bytes', version: 6, mode: 'fast' }), 'unsupported mode');
 });
 
 test('通用拨号字段与字段白名单', () => {
@@ -210,6 +281,57 @@ test('规则解析：逻辑规则、选项与目标', () => {
   assert.throws(() => translateRules(['RULE-SET,nope,DIRECT'], { providers, resolveTarget }), /不存在的规则源/);
 });
 
+test('相邻规则合并：同动作、同组匹配项才合并，规则集不和别的字段合并，不跨 resolve', () => {
+  const D = { action: 'route', outbound: '直连' };
+  const input = [
+    { process_name: ['a.exe'], ...D },
+    { process_name: ['b.exe'], ...D },
+    { rule_set: ['private'], action: 'route', outbound: 'DIRECT' },
+    { rule_set: ['private_ip'], action: 'route', outbound: 'DIRECT' },
+    { rule_set: ['ad'], action: 'reject', no_drop: true },
+    { rule_set: ['ad2'], action: 'reject', no_drop: true },
+    { rule_set: ['drop'], action: 'reject', method: 'drop' },
+    { rule_set: ['geolocation-cn'], ...D },
+    { domain: ['a.cn'], ...D },
+    { domain_suffix: ['b.cn'], ...D },
+    { domain: ['a.cn'], ...D },
+    { ip_cidr: ['1.1.1.1/32'], ...D },
+    { rule_set: ['cn'], ...D },
+    { action: 'resolve' },
+    { rule_set: ['cn_ip'], ...D },
+    { rule_set: ['lan'], rule_set_ip_cidr_match_source: true, ...D },
+    { rule_set: ['x'], invert: true, ...D },
+    { rule_set: ['y'], invert: true, ...D },
+    { type: 'logical', mode: 'or', rules: [{ port: [1] }], ...D },
+    { type: 'logical', mode: 'or', rules: [{ port: [2] }], ...D },
+  ];
+  const before = JSON.stringify(input);
+  const out = mergeAdjacentRules(input);
+  assert.equal(JSON.stringify(input), before, '不改输入');
+  assert.deepEqual(out, [
+    { process_name: ['a.exe', 'b.exe'], ...D },
+    { rule_set: ['private', 'private_ip'], action: 'route', outbound: 'DIRECT' },
+    { rule_set: ['ad', 'ad2'], action: 'reject', no_drop: true },
+    { rule_set: ['drop'], action: 'reject', method: 'drop' },
+    { rule_set: ['geolocation-cn'], ...D },
+    // 域名类合一条、去重；ip_cidr 单列；规则集不并进域名规则（1.14 起非单条规则的规则集与别的字段是「且」）
+    { domain: ['a.cn'], domain_suffix: ['b.cn'], ...D },
+    { ip_cidr: ['1.1.1.1/32'], ...D },
+    { rule_set: ['cn'], ...D },
+    { action: 'resolve' },
+    { rule_set: ['cn_ip'], ...D },
+    { rule_set: ['lan'], rule_set_ip_cidr_match_source: true, ...D },
+    { rule_set: ['x'], invert: true, ...D },
+    { rule_set: ['y'], invert: true, ...D },
+    { type: 'logical', mode: 'or', rules: [{ port: [1] }], ...D },
+    { type: 'logical', mode: 'or', rules: [{ port: [2] }], ...D },
+  ]);
+  // PASS 跳过后两边相邻，照样合并（Mihomo 里 PASS 等于没有这条）
+  const providers = { a: { behavior: 'domain' }, b: { behavior: 'domain' } };
+  const resolveTarget = (t) => (t === 'PASS' ? null : { action: 'route', outbound: t });
+  assert.deepEqual(translateRules(['RULE-SET,a,X', 'DOMAIN,p.com,PASS', 'RULE-SET,b,X', 'MATCH,Y'], { providers, resolveTarget }).rules, [{ rule_set: ['a', 'b'], action: 'route', outbound: 'X' }]);
+});
+
 test('组渲染：排除条件、默认选项、内置策略、fallback / balance', () => {
   const plan = {
     nodes: [
@@ -223,8 +345,12 @@ test('组渲染：排除条件、默认选项、内置策略、fallback / balanc
       { name: 'fb', kind: 'fallback', members: ['n1', 'n2 x3'], interval: 60 },
       { name: 'lb', kind: 'balance', members: ['n1', 'n2 x3'] },
       { name: 'ad', kind: 'select', members: ['REJECT', 'REJECT-DROP', 'PASS', 'DIRECT'] },
+      // 只剩 REJECT 能表达的组：规则按默认选项写成动作
+      { name: 'only-reject', kind: 'select', members: ['REJECT', 'REJECT-DROP', 'PASS'] },
+      { name: 'only-drop', kind: 'select', members: ['REJECT', 'REJECT-DROP', 'PASS'], defaultSelected: 'REJECT-DROP' },
+      { name: 'only-pass', kind: 'select', members: ['REJECT', 'PASS'], defaultSelected: 'PASS' },
     ],
-    rules: ['DOMAIN,ad.invalid,ad', 'MATCH,默认代理'],
+    rules: ['DOMAIN,ad.invalid,ad', 'DOMAIN,r.invalid,only-reject', 'DOMAIN,d.invalid,only-drop', 'DOMAIN,p.invalid,only-pass', 'MATCH,默认代理'],
     providers: {},
   };
   const cfg = renderPlan(plan);
@@ -236,10 +362,19 @@ test('组渲染：排除条件、默认选项、内置策略、fallback / balanc
   assert.equal(byTag.get('lb').type, 'urltest');
   assert.deepEqual(byTag.get('ad').outbounds, ['REJECT', 'DIRECT']);
   assert.equal(byTag.get('REJECT').type, 'block');
+  // 能换成 DIRECT 的组照旧走组；换不了的组直接写成默认选项的动作，PASS 不输出规则
+  const planned = cfg.route.rules.filter((r) => r.domain && r.action !== 'route-options');
+  assert.deepEqual(planned, [
+    { domain: ['ad.invalid'], action: 'route', outbound: 'ad' },
+    { domain: ['r.invalid'], action: 'reject', no_drop: true },
+    { domain: ['d.invalid'], action: 'reject', method: 'drop' },
+  ]);
+  assert.deepEqual(byTag.get('only-reject').outbounds, ['REJECT'], '组本身仍输出，面板上看得到');
   assert.equal(cfg.route.final, '默认代理');
-  assert.equal(cfg.route.rule_set.length, 0);
-  // 没有规则源时 DNS 不引用不存在的规则集
-  assert.ok(cfg.dns.rules.every((r) => !r.rule_set));
+  // 只有内联的 PCDN 规则集
+  assert.deepEqual(cfg.route.rule_set.map((r) => r.type), ['inline']);
+  // 没有规则源时 DNS 只引用内联的 pcdn，不引用不存在的规则集
+  assert.ok(cfg.dns.rules.every((r) => !r.rule_set || r.rule_set.join() === 'pcdn'));
 });
 
 const U = UUID;
@@ -267,7 +402,8 @@ function assertConsistent(cfg) {
     if (o.default) assert.ok(o.outbounds.includes(o.default));
     if (o.detour) assert.ok(tags.has(o.detour), `${o.tag} 的 detour ${o.detour} 不存在`);
   }
-  const ruleSets = new Set(cfg.route.rule_set.map((r) => r.tag));
+  const ruleSets = new Set(cfg.route.rule_set.flatMap((r) => [r.tag].flat()));
+  assert.equal(ruleSets.size, cfg.route.rule_set.flatMap((r) => [r.tag].flat()).length, '规则集 tag 重复');
   const walk = (rules, fn) =>
     rules.forEach((r) => {
       fn(r);
@@ -301,12 +437,37 @@ test('端到端：生成原生配置，内部元数据不外泄，链式复制�
   for (const o of chained) assert.equal(o.detour, 'AI链式代理');
   // IPv6 组的节点只用 IPv6 连
   assert.equal(cfg.outbounds.find((o) => o.tag === '🇺🇸 美国 01').domain_resolver?.strategy, 'ipv6_only');
-  // 规则集都指向规则分支的 srs
-  for (const rs of cfg.route.rule_set) {
-    assert.equal(rs.url, srsUrl(rs.tag));
+  // 规则集都指向规则分支的 srs：多 tag 条目里 {tag} 按原样替换后，与单独写的地址一致
+  const remote = cfg.route.rule_set.filter((rs) => rs.type === 'remote');
+  for (const rs of remote) {
+    for (const tag of [rs.tag].flat()) assert.equal(rs.url.replaceAll('{tag}', tag), srsUrl(tag));
     assert.ok(rs.url.startsWith('https://cdn.jsdmirror.com/gh/exusiai-team/MyClash@rules/singbox/'));
-    assert.equal(rs.format, 'binary');
+    // format 由 .srs 扩展名推断
+    assert.ok(rs.url.endsWith('.srs') && !('format' in rs));
   }
+  // 样本的规则源间隔都是 1 天、id 都能原样放进地址：合成一条
+  assert.equal(remote.length, 1);
+  assert.ok(Array.isArray(remote[0].tag) && remote[0].tag.includes('geolocation-!cn'));
+  // PCDN：一份内联规则集，DNS 回 NXDOMAIN，连接拒绝
+  const inline = cfg.route.rule_set.filter((rs) => rs.type === 'inline');
+  assert.deepEqual(inline.map((rs) => rs.tag), ['pcdn']);
+  assert.ok(inline[0].rules[0].domain_suffix.includes('mcdn.bilivideo.com'));
+  assert.deepEqual(cfg.dns.rules[0], { rule_set: ['pcdn'], action: 'predefined', rcode: 'NXDOMAIN' });
+  assert.ok(cfg.route.rules.some((r) => r.rule_set?.[0] === 'pcdn' && r.action === 'reject' && r.no_drop === true));
+  assert.ok(!JSON.stringify(cfg.dns.rules).includes('"reject"'), 'DNS 规则不再用 reject');
+  // 嗅探跳过局域网与保留地址（同 Mihomo 的 skip-dst-address），fake-ip 段不在其中
+  const sniff = cfg.route.rules[0];
+  assert.equal(sniff.action, 'sniff');
+  assert.equal(sniff.invert, true);
+  assert.ok(sniff.ip_cidr.includes('192.168.0.0/16') && !sniff.ip_cidr.some((c) => c.startsWith('198.18.')));
+  // REJECT 不会被内核在 30 秒 50 次后悄悄改成丢弃；AdBlock（组里只有拒绝类选项）直接写成 reject 动作
+  for (const r of cfg.route.rules) if (r.action === 'reject' && r.method !== 'drop') assert.equal(r.no_drop, true, JSON.stringify(r));
+  assert.ok(!cfg.route.rules.some((r) => r.outbound === 'AdBlock'));
+  assert.ok(cfg.route.rules.some((r) => r.rule_set?.includes('sukka-reject') && r.rule_set.includes('sukka-reject-classical') && r.action === 'reject'));
+  // 已合并到底：再合并一次不变；同目标的相邻规则集合成一条
+  assert.deepEqual(mergeAdjacentRules(cfg.route.rules), cfg.route.rules);
+  assert.ok(cfg.route.rules.some((r) => r.rule_set?.join() === 'private,private_ip' && r.outbound === 'DIRECT'));
+  assert.equal(cfg.route.rules.filter((r) => r.process_name).length, 1);
   assert.equal(srsUrl('geolocation-!cn'), 'https://cdn.jsdmirror.com/gh/exusiai-team/MyClash@rules/singbox/geolocation-!cn.srs');
   // 1.14+ 要显式 HTTP 客户端；1.12+ 要默认域名解析器；auto_redirect 只能用于 Linux，不输出
   assert.equal(cfg.route.default_http_client, cfg.http_clients[0].tag);
@@ -314,6 +475,29 @@ test('端到端：生成原生配置，内部元数据不外泄，链式复制�
   assert.ok(cfg.inbounds.every((i) => !('auto_redirect' in i) && !('stack' in i)));
   assert.ok(cfg.dns.servers.some((s) => s.type === 'fakeip'));
   assert.equal(cfg.experimental.cache_file.store_fakeip, true);
+  // 1.14.0 的乐观 DNS 缓存与持久化，不用已弃用的 store_rdrc / independent_cache
+  assert.equal(cfg.dns.optimistic, true);
+  assert.equal(cfg.experimental.cache_file.store_dns, true);
+  assert.ok(!('store_rdrc' in cfg.experimental.cache_file) && !('independent_cache' in cfg.dns));
+});
+
+test('规则集条目：同间隔、地址安全的 id 合成多 tag，其余单列', () => {
+  const d = '86400s';
+  assert.deepEqual(ruleSetEntries([]), []);
+  // 只有一个时保持旧写法
+  assert.deepEqual(ruleSetEntries([{ id: 'cn', interval: d }]), [{ type: 'remote', tag: 'cn', url: srsUrl('cn'), update_interval: d }]);
+  const out = ruleSetEntries([
+    { id: 'a', interval: d },
+    { id: 'needs space', interval: d },
+    { id: 'geolocation-!cn', interval: d },
+    { id: 'hourly', interval: '3600s' },
+  ]);
+  assert.deepEqual(out, [
+    { type: 'remote', tag: ['a', 'geolocation-!cn'], url: `${SRS_BASE_URL}{tag}.srs`, update_interval: d },
+    { type: 'remote', tag: 'needs space', url: srsUrl('needs space'), update_interval: d },
+    { type: 'remote', tag: 'hourly', url: srsUrl('hourly'), update_interval: '3600s' },
+  ]);
+  assert.equal(srsUrl('needs space'), `${SRS_BASE_URL}needs%20space.srs`);
 });
 
 test('端到端：只有直连可用的订阅也报错（规划需要节点）', () => {

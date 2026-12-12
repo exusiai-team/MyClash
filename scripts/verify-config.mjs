@@ -1,5 +1,7 @@
 // 用真实内核检查 Worker 生成的配置：npm run verify:config
-// 环境变量 MIHOMO、SING_BOX 指向本机二进制（版本须与 config/engines.json 一致）。
+// 环境变量 MIHOMO_ALPHA（Mihomo Prerelease-Alpha）、SING_BOX 指向本机二进制，版本须与 config/engines.json 的 mihomo、singbox
+// 一致：配置只对照这两个预发布版，不再拿正式版检查。日志里有 warn / error / 弃用提示也不算通过。
+// （MIHOMO 留给规则构建用的正式版，见 scripts/rules/constants.mjs。）
 // 走完整的 Worker 流程（本机假机场订阅 → 合并 → best-ip 标签 → AI 链式 → format=mihomo / singbox），
 // 节点全是脱敏的模拟数据；只做 mihomo -t 与 sing-box check，不启动 TUN、不改系统路由，临时目录用完即删。
 // 没设或版本不符的内核会明确标为「未验证」并以非零退出，不会当成通过。
@@ -22,6 +24,8 @@ const PROXIES = [
   { name: '🇯🇵 日本 01', type: 'vmess', server: '192.0.2.10', port: 443, uuid: UUID, alterId: 0, cipher: 'auto', tls: true, servername: 'jp.example.invalid', network: 'ws', 'ws-opts': { path: '/ws', headers: { Host: 'jp.example.invalid' } }, udp: true, 'client-fingerprint': 'chrome' },
   { name: '🇯🇵 日本 02', type: 'vmess', server: 'jp2.example.invalid', port: 443, uuid: UUID, alterId: 0, cipher: 'auto', tls: true, network: 'grpc', 'grpc-opts': { 'grpc-service-name': 'svc' } },
   { name: '🇺🇸 美国 01', type: 'vless', server: 'us.example.invalid', port: 443, uuid: UUID, flow: 'xtls-rprx-vision', tls: true, servername: 'www.example.com', 'reality-opts': { 'public-key': 'jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0', 'short-id': '01ab' }, 'client-fingerprint': 'chrome', udp: true },
+  { name: '🇺🇸 美国 04', type: 'vless', server: 'us4.example.invalid', port: 443, uuid: UUID, alterId: 0, cipher: 'auto', udp: true, tls: true, servername: 'us4.example.invalid', 'client-fingerprint': 'chrome', network: 'ws', 'ws-opts': { path: '/v', headers: { Host: 'us4.example.invalid' } } },
+  { name: '🇸🇬 新加坡 03', type: 'anytls', server: 'sg3.example.invalid', port: 443, password: 'placeholder', udp: true, sni: 'sg3.example.invalid', 'skip-cert-verify': true, 'client-fingerprint': 'chrome', 'idle-session-check-interval': 30 },
   { name: '🇸🇬 新加坡 01', type: 'trojan', server: 'sg.example.invalid', port: 443, password: 'placeholder', sni: 'sg.example.invalid', udp: true },
   { name: '🇹🇼 台湾 01', type: 'hysteria2', server: 'tw.example.invalid', port: 443, password: 'placeholder', up: '50 Mbps', down: '100 Mbps', obfs: 'salamander', 'obfs-password': 'placeholder', sni: 'tw.example.invalid' },
   { name: '🇹🇼 台湾 02 家宽', type: 'tuic', server: 'tw2.example.invalid', port: 443, uuid: UUID, password: 'placeholder', alpn: ['h3'], 'congestion-controller': 'bbr', 'udp-relay-mode': 'native' },
@@ -54,8 +58,9 @@ function run(bin, args, cwd) {
 
 function versionOf(kind, bin) {
   const r = kind === 'mihomo' ? run(bin, ['-v']) : run(bin, ['version']);
-  const m = kind === 'mihomo' ? /v(\d+\.\d+\.\d+\S*)/.exec(r.out) : /version (\S+)/.exec(r.out);
-  return m?.[1];
+  // mihomo Prerelease-Alpha 输出 alpha-<提交号>，正式版输出 v1.19.34（版本不符时写进失败信息）
+  const m = kind === 'mihomo' ? /\bv(\d+\.\d+\.\d+\S*)|\b(alpha-[0-9a-f]{7,})\b/.exec(r.out) : /version (\S+)/.exec(r.out);
+  return m?.[1] ?? m?.[2];
 }
 
 async function generate() {
@@ -114,20 +119,21 @@ if (!sb.outbounds.some((o) => o.detour === 'AI链式代理') || !sb.outbounds.so
   throw new Error('样本配置没有链式复制品或 IPv6 组节点，检查样本或规划');
 }
 if (!/dialer-proxy: AI链式代理/.test(generated.mihomo.body)) throw new Error('Mihomo 样本配置没有链式复制品');
+if (!sb.outbounds.some((o) => o.type === 'anytls')) throw new Error('sing-box 样本配置没有 anytls 出站，检查样本或转换');
 const dir = mkdtempSync(join(tmpdir(), 'myclash-verify-'));
 try {
-  // Mihomo
-  const mihomo = process.env.MIHOMO;
-  if (!mihomo || !existsSync(mihomo)) record(`mihomo ${engines.mihomo}`, 'skip', '未设置 MIHOMO 或文件不存在，未验证');
+  // Mihomo：只对照 Prerelease-Alpha（config/engines.json 的 mihomo）
+  const mihomo = process.env.MIHOMO_ALPHA;
+  if (!mihomo || !existsSync(mihomo)) record(`mihomo ${engines.mihomo}`, 'skip', '未设置 MIHOMO_ALPHA 或文件不存在，未验证');
   else {
     const version = versionOf('mihomo', mihomo);
-    if (version !== engines.mihomo) record(`mihomo ${engines.mihomo}`, 'fail', `二进制版本是 ${version ?? '未知'}，与 config/engines.json 不符，未验证`);
+    if (version !== engines.mihomo) record(`mihomo ${engines.mihomo}`, 'fail', `MIHOMO_ALPHA 的二进制版本是 ${version ?? '未知'}，与 config/engines.json 不符，未验证`);
     else {
       const file = join(dir, 'mihomo.yaml');
       writeFileSync(file, generated.mihomo.body);
       const r = run(mihomo, ['-t', '-d', dir, '-f', file], dir);
-      const ok = r.code === 0 && /test is successful/i.test(r.out);
-      record(`mihomo ${version} -t（${generated.mihomo.nodes} 个节点）`, ok ? 'pass' : 'fail', ok ? '' : r.out.slice(-2000));
+      const ok = r.code === 0 && /test is successful/i.test(r.out) && !/level=(warn|warning|error|fatal)\b|deprecated/i.test(r.out);
+      record(`mihomo ${version} -t（${generated.mihomo.nodes} 个节点）`, ok ? 'pass' : 'fail', ok ? '' : `${r.error ? r.error.message + '\n' : ''}${r.out.slice(-2000)}`);
     }
   }
 
@@ -141,10 +147,10 @@ try {
       const file = join(dir, 'singbox.json');
       writeFileSync(file, generated.singbox.body);
       const r = run(singbox, ['check', '-c', file, '-D', dir], dir);
-      // 靠弃用开关才能过的配置不算通过
-      const ok = r.code === 0 && !/deprecated|FATAL/i.test(r.out);
+      // 靠弃用开关才能过的配置不算通过；通过时 check 不输出任何内容，有 WARN / ERROR 也算失败
+      const ok = r.code === 0 && !/deprecated|\bWARN|\bERROR|FATAL/i.test(r.out);
       const detail = `${generated.singbox.nodes} 个节点${generated.singbox.skipped ? `，略过 ${generated.singbox.skipped} 个不支持的` : ''}`;
-      record(`sing-box ${version} check（${detail}）`, ok ? 'pass' : 'fail', ok ? '' : r.out.slice(-2000));
+      record(`sing-box ${version} check（${detail}）`, ok ? 'pass' : 'fail', ok ? '' : `${r.error ? r.error.message + '\n' : ''}${r.out.slice(-2000)}`);
     }
   }
 } finally {

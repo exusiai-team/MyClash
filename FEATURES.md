@@ -55,7 +55,7 @@
 | 默认代理 / 漏网之鱼 / GLOBAL | 未命中分流规则的海外流量走「默认代理」，最后兜底走「漏网之鱼」 |
 | 直连组 | 双栈、IPv4优先、IPv6优先、仅IPv4、仅IPv6 五个 direct 节点 |
 | 开关 | 原版脚本开头的 `ruleOptionsEnable`（极简模式、过滤倍率、自定义节点等）没有移植，输出固定为默认值对应的配置；屏蔽代理 QUIC 固定打开 |
-| 其他设置 | Mihomo：`mixed-port: 7890`、`unified-delay`、`tcp-concurrent`、`find-process-mode: strict`、`store-selected`、`store-fake-ip`、NTP（阿里云）、TUN（`stack: mips`、`auto-route`、`strict-route`、`auto-redirect`、劫持 53 端口）、zashboard 面板（`src/renderers/mihomo/index.js`）。sing-box 的对应设置见 [docs/singbox.md](docs/singbox.md) |
+| 其他设置 | Mihomo：`mixed-port: 7890`、`unified-delay`、`tcp-concurrent`、`find-process-mode: strict`、`store-selected`、`store-fake-ip`、NTP（阿里云）、TUN（`stack: mips`、`congestion-controller: bbr3`（只对 mips 栈生效）、`auto-route`、`strict-route`、`auto-redirect`、劫持 53 端口）、zashboard 面板（`src/renderers/mihomo/index.js`）。sing-box 的对应设置见 [docs/singbox.md](docs/singbox.md) |
 
 ### 2.2 本仓库的改动
 
@@ -79,11 +79,13 @@
 | 日志级别 | info | warning | `reduceMemory` |
 | 本机代理核心直连 | 无 | xray / sing-box 进程最先直连 | `reduceMemory` |
 | sniffer | 关闭 | 开启，嗅探 HTTP / TLS / QUIC，用域名匹配规则并按域名重新解析目标地址（HTTP 只匹配不改地址）；不嗅探局域网与保留地址，跳过向日葵、小米设备 | `addSniffer` |
-| TUN UDP NAT | 默认（端点相关） | `endpoint-independent-nat: true`，游戏、P2P、语音的 NAT 类型更好 | `addEndpointIndependentNat` |
+| TUN UDP NAT | 不写 | 也不写：mihomo v1.19.10 起（sing-tun 6649386）各协议栈的 UDP 总是端点无关 NAT，`endpoint-independent-nat` 只声明、不读取，游戏、P2P、语音的 NAT 类型由内核保证 | `addEndpointIndependentNat`（已删） |
 | 屏蔽代理 QUIC | 默认关闭 | 打开：非国内目标的 UDP 443 拒绝，浏览器马上退回 TCP。Helium 实测（新加坡 Trojan 节点）允许时 h3 一次没连上，Google 首字节 572–1294 ms → 586–621 ms，YouTube 首页 DOMContentLoaded 平均 2.01 s → 1.77 s | `blockProxyQuic` |
 | 测速状态码 | 任何状态码都算通 | 测速网址是 `generate_204` 的组要求回 204，劫持页、认证页回的 200 不算通 | `addExpected204` |
 | 广告规则 | category-ads，排在所有规则最前面 | Sukka Reject Base（域名转 mrs + 关键词 / 通配 / IP 的 classical 规则集）与 Sukka 的 PCDN 清单，排在「私有网络直连」之后、国内直连之前 | `useSukkaReject`、`adBlockAfterPrivate` |
 | 国内域名兜底直连 | 只有 `geolocation-cn` 直连，B 站、腾讯、阿里、京东、字节等域名缺失（上游转换丢了 v2fly `include:xxx @-!cn` 的子列表，见 [meta-rules-dat#180](https://github.com/MetaCubeX/meta-rules-dat/issues/180)），浏览器安全 DNS 解析到海外 CDN 时落到「漏网之鱼」 | `geolocation-!cn` 之后加 `RULE-SET,cn,直连` | `addCnDirect` |
+| 零散规则的写法 | 逐条写 `PROCESS-NAME`、`DOMAIN`、`DOMAIN-SUFFIX` | Mihomo：相邻、同目标的零散规则（两条以上）收成 `type: inline` 规则集，rules 里只留一条 `RULE-SET`（`process-直连`、`domain-直连`、`domain-AI`，规则 35 条 → 28 条）；sing-box：相邻、同动作的规则合成一条（34 条 → 19 条，见 [docs/singbox.md](docs/singbox.md)）。命中结果不变 | `inlineRuleRuns`、`mergeAdjacentRules` |
+| 规则集下载 | 不写 `proxy`，下载按路由规则走 | 本仓库 `rules` 分支的规则集（国内镜像）写 `proxy: DIRECT`，冷启动不再经「漏网之鱼」绕境外节点；bett-rules 的照旧。sing-box 的规则集全部经 `http_clients` 直连下载 | `withDirectMirror` |
 | DNS 引导 | 见第 3 节 | 见第 3 节 | `useDohBootstrap` |
 
 ## 3. DNS
@@ -102,10 +104,12 @@ dns:
   enhanced-mode: fake-ip             # 上游
   fake-ip-range: 198.18.0.1/15       # 上游
   fake-ip-range6: 2001:2::1/48       # 上游
+  fake-ip-filter-mode: rule          # 本仓库：规则模式（mihomo v1.19.19 起），命中结果同上游黑名单
   fake-ip-filter:                    # 上游：这些域名回真 IP
-    - rule-set:private
-    - rule-set:fakeip_filter
-    - rule-set:cn
+    - RULE-SET,private,real-ip
+    - RULE-SET,fakeip_filter,real-ip
+    - RULE-SET,cn,real-ip
+    - MATCH,fake-ip
   default-nameserver:                # 本仓库（原版：114 明文 + 阿里 DoT + 腾讯 DoH）
     - https://223.5.5.5/dns-query#DIRECT
     - https://1.12.12.12/dns-query#DIRECT
@@ -113,16 +117,16 @@ dns:
     - https://223.5.5.5/dns-query#DIRECT
     - https://1.12.12.12/dns-query#DIRECT
   nameserver:                        # 上游
-    - https://cloudflare-dns.com/dns-query#默认代理
+    - 1.1.1.1#默认代理
     - https://dns.google/dns-query#默认代理
   nameserver-policy:                 # 上游
+    '*': system                      # 单标签名（如内网主机名）
     rule-set:private: system
-    rule-set:douyin: [180.184.1.1, 180.184.2.2]
+    rule-set:douyin: [180.184.1.1#DIRECT, 180.184.2.2#DIRECT]
     rule-set:cn: [223.5.5.5#DIRECT, 119.29.29.29#DIRECT]
   direct-nameserver: [223.5.5.5#DIRECT, 119.29.29.29#DIRECT]   # 上游
   direct-nameserver-follow-policy: true                         # 上游
 hosts:                               # 上游；本仓库删掉了用不到的 doh.pub
-  cloudflare-dns.com: [1.1.1.1, 1.0.0.1]
   dns.google: [8.8.8.8, 8.8.4.4]
   services.googleapis.cn: services.googleapis.com   # Google Play 下载
   +.mcdn.bilivideo.com: [0.0.0.0]                   # 以下 4 条屏蔽 B 站 PCDN
@@ -133,21 +137,21 @@ hosts:                               # 上游；本仓库删掉了用不到的 d
 
 机场订阅自带 DNS 时，上游还会多做两件事（Worker 合并时保留了机场的 `dns` / `hosts`，所以拿得到）：
 
-- `proxy-server-nameserver-policy`：从机场 `dns` 里挑出解析节点域名用的私有 DNS（阿里、腾讯、Google 等公共 DNS 不算），只用在节点域名上；机场 `fake-ip-filter` 里跟节点域名有关的条目并进 `fake-ip-filter`
+- `proxy-server-nameserver-policy`：从机场 `dns` 里挑出解析节点域名用的私有 DNS（阿里、腾讯、Google 等公共 DNS 不算），只用在节点域名上；机场 `fake-ip-filter` 里跟节点域名有关的条目原样放进 domain 行为的 inline 规则集 `fakeip-filter-nodes`，在 `fake-ip-filter` 里按 `real-ip` 引用（排在 `MATCH,fake-ip` 前面）
 - 机场 DNS 是本机监听的写法时，直接按机场 `hosts` 改写节点 server
 
 ### 3.2 每种查询用哪个 DNS
 
 | 查询 | 用哪个 | 经过 |
 | --- | --- | --- |
-| 私有域名（`rule-set:private`） | 系统 DNS | 直连 |
+| 单标签名（如内网主机名）、私有域名（`rule-set:private`） | 系统 DNS | 直连 |
 | 国内域名（`rule-set:cn`，约 10.7 万条），系统查到就回真 IP | 阿里 `223.5.5.5`、腾讯 `119.29.29.29`（UDP） | 直连 |
 | 抖音 | 火山引擎 `180.184.1.1`、`180.184.2.2` | 直连 |
 | 其他域名，系统来查 | 不查，直接回假 IP；连接按域名走规则，走代理时由节点那边解析 | — |
-| 其他域名，规则走到 IP 规则还没命中（见第 5 节） | Cloudflare、Google DoH | 经「默认代理」 |
+| 其他域名，规则走到 IP 规则还没命中（见第 5 节） | Cloudflare `1.1.1.1`、Google DoH | 经「默认代理」 |
 | 规则判为直连的连接，要拿真实 IP | 跟 `nameserver-policy` 一样（`direct-nameserver-follow-policy`），没命中就用阿里、腾讯 UDP | 直连 |
 | 节点的服务器域名 | 机场的私有 DNS（有的话），否则阿里、腾讯 DoH | 直连 |
-| DNS 服务器本身的域名（`cloudflare-dns.com`、`dns.google`） | 先查 `hosts`（写死了 IP）；查不到才用 `default-nameserver` | 直连 |
+| DNS 服务器本身的域名（`dns.google`） | 先查 `hosts`（写死了 IP）；查不到才用 `default-nameserver` | 直连 |
 | 浏览器安全 DNS、App 自带 DoH、直接连 IP | sniffer 从 TLS / HTTP / QUIC 里取出域名再走规则，目标地址按域名重新解析（同上面几行），不用浏览器查到的 IP | 按规则 |
 
 ### 3.3 本仓库改了什么、为什么
@@ -160,7 +164,7 @@ hosts:                               # 上游；本仓库删掉了用不到的 d
 
 ## 4. 规则集
 
-Mihomo 配置里除 `sukka-reject-classical` 外都是 `format: mrs`；全部 `interval: 86400`（每天更新），客户端经 `cdn.jsdmirror.com` 下载。大小为 2026-11 的约值。sing-box 配置里每个规则集都换成 `rules` 分支上的 `singbox/<规则源 ID>.srs`（由同一份 mrs 解码后转换，见 README「规则发布」）。
+Mihomo 配置里的远程规则集除 `sukka-reject-classical`（text）外都是 `format: mrs`，全部 `interval: 86400`（每天更新）：bett-rules 的经 `fastly.jsdelivr.net` 下载，按路由规则走；本仓库 `rules` 分支的两个 Sukka 规则集经国内镜像 `cdn.jsdmirror.com` 下载，写 `proxy: DIRECT` 直连。表末的 inline 规则集由渲染器生成，内容直接写在配置里，不用下载。大小为 2026-11 的约值。sing-box 配置里每个规则集都换成 `rules` 分支上的 `singbox/<规则源 ID>.srs`（由同一份 mrs 解码后转换，见 README「规则发布」）。
 
 | 规则集 | 内容 | 用途 | 来源 |
 | --- | --- | --- | --- |
@@ -177,6 +181,8 @@ Mihomo 配置里除 `sukka-reject-classical` 外都是 `format: mrs`；全部 `i
 | NovelAI 规则（非规则集） | `category-ai-!cn.list` 里 NovelAI 的域名（目前是 `+.novelai.net`），写成 `DOMAIN-SUFFIX` 规则 | NovelAI（抢在 AI 前面） | **本仓库**写在 `src/policies/services.js`（数据：bett-rules） |
 | `sukka-reject` | Sukka Reject Base 的域名集 `domainset/reject`，加上 `non_ip/reject` 与 `non_ip/reject-no-drop`（PCDN）里的 DOMAIN / DOMAIN-SUFFIX，约 14.8 万条；转成 mrs 约 1.4 MB | AdBlock（默认 REJECT） | **本仓库**每天由「发布规则快照」用 mihomo 转换，放 `rules` 分支（数据：Sukka） |
 | `sukka-reject-classical` | 同上两份 non_ip 清单里 mrs 放不下的：约 146 条关键词（`adserver`、`umeng`、`admob`…）、22 条通配（`ads-*.tiktok.com`）、51 条 IP 段；classical 文本，约 7 KB | AdBlock，规则带 `no-resolve` | **本仓库**每天由「发布规则快照」生成，放 `rules` 分支（数据：Sukka） |
+| `process-直连`、`domain-直连`、`domain-AI`（inline，只在 Mihomo） | 规划里相邻、同目标的零散规则：xray / sing-box 进程 4 条；`fsend.cn` 等 3 个直连域名；`cdn.usefathom.com`、`intercom.io` 等 3 个 AI 域名 | 直连 / AI | **本仓库**：渲染时由 `inlineRuleRuns` 生成，原来的规则逐条写（上游） |
+| `fakeip-filter-nodes`（inline，只在 Mihomo） | 机场 `fake-ip-filter` 里跟节点域名有关的条目，原样照抄；机场没有这类条目时不生成 | DNS：`fake-ip-filter` 里回真 IP | 上游；**本仓库**改成 inline 规则集 |
 
 原版的 `category-ads`（约 15 KB）被换掉，不再下载。
 
@@ -207,9 +213,9 @@ Sukka 也拦部分 AI 与 Google 的遥测域名（如 `statsig.anthropic.com`�
 11. 各分流组 IP 规则（上游）
 12. `MATCH` → 漏网之鱼（上游）
 
-顺序定义在 `src/policies/rules.js` 的 `orderRules`，Mihomo、sing-box 共用。
+顺序定义在 `src/policies/rules.js` 的 `orderRules`，Mihomo、sing-box 共用。渲染时相邻、同目标的规则会合并，顺序与命中结果不变：Mihomo 把第 1 条的进程、第 4 条的固定域名、第 7 条里 AI 的几个域名各收成一个 inline 规则集（见第 4 节表末）；sing-box 把相邻、同动作的规则合成一条（见 [docs/singbox.md](docs/singbox.md)）。
 
-第 10 条起是 IP 规则：域名走到这里还没命中，mihomo 会先解析出 IP（sing-box 在同一位置插入 `resolve` 动作）。`cn` 里的域名经阿里、腾讯解析，很快；两张表都没有的域名经「默认代理」查 Cloudflare / Google DoH，第一次访问会慢一点，之后有缓存。
+第 10 条起是 IP 规则：域名走到这里还没命中，mihomo 会先解析出 IP（sing-box 在同一位置插入 `resolve` 动作）。`cn` 里的域名经阿里、腾讯解析，很快；两张表都没有的域名经「默认代理」查 Cloudflare（`1.1.1.1`）/ Google DoH，第一次访问会慢一点，之后有缓存。
 
 ## 6. iPhone 小火箭（本仓库）
 

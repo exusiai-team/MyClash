@@ -35,7 +35,7 @@ permissions:
 env:
   # 与 scripts/rules/constants.mjs 一致；构建与校验会核对版本，不一致直接失败
   MIHOMO_VERSION: v1.19.34
-  SING_BOX_VERSION: 1.15.0-alpha.18
+  SING_BOX_VERSION: 1.15.0-beta.1
 
 jobs:
   publish:

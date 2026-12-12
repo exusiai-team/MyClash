@@ -151,6 +151,69 @@ export function needsResolve(m, providers) {
   return false;
 }
 
+// 同一行里的项在 sing-box 里是「或」：同一个字段的列表本来就是或；domain / domain_suffix / domain_keyword / domain_regex
+// 同属目标地址组，port / port_range 同属目标端口组，组内任一项命中即可（1.15.0-alpha.18 与 beta.1 的 route/ 相同，route/rule/rule_default.go 与
+// rule_abstract.go）。rule_set 列表里任一规则集命中即可（1.14.0 起的写法，route/rule/rule_item_rule_set.go）。
+// ip_cidr 在 alpha.18 里单列（destinationIPCIDRItems），不与域名合并
+const MERGE_FAMILIES = [
+  ['domain', 'domain_suffix', 'domain_keyword', 'domain_regex'],
+  ['ip_cidr'],
+  ['source_ip_cidr'],
+  ['port', 'port_range'],
+  ['source_port', 'source_port_range'],
+  ['process_name'],
+  ['process_path'],
+  ['process_path_regex'],
+  ['network'],
+];
+const ACTION_KEYS = new Set(['action', 'outbound', 'method', 'no_drop']);
+
+/** 规则能和谁合并：同一类（只含同一组的项）且没有 invert、不是逻辑规则；不能合并时返回 null */
+function mergeFamily(rule) {
+  if (rule.type || rule.invert) return null;
+  const keys = Object.keys(rule).filter((k) => !ACTION_KEYS.has(k));
+  if (!keys.length) return null;
+  if (keys.includes('rule_set')) {
+    // 带 rule_set_ip_cidr_match_source 的只和同样带的合并；规则集不和别的字段合并（那样会变成「且」）
+    if (!keys.every((k) => k === 'rule_set' || k === 'rule_set_ip_cidr_match_source')) return null;
+    return `rule_set:${rule.rule_set_ip_cidr_match_source === true}`;
+  }
+  const i = MERGE_FAMILIES.findIndex((f) => keys.every((k) => f.includes(k)));
+  return i === -1 ? null : `f${i}`;
+}
+
+const actionKey = (rule) => JSON.stringify(Object.keys(rule).filter((k) => ACTION_KEYS.has(k)).sort().map((k) => [k, rule[k]]));
+
+/**
+ * 相邻、动作相同、匹配项同类的规则合成一条（列表取并集、去重、保持顺序）。
+ * 按顺序首个命中生效：A → X 紧接 B → X 与「A 或 B → X」结果相同；中间隔着别的规则（含 resolve）就不合并。
+ * 时间 O(总项数)，空间 O(总项数)
+ */
+export function mergeAdjacentRules(rules) {
+  const out = [];
+  let lastFamily = null;
+  for (const rule of rules) {
+    const family = mergeFamily(rule);
+    const prev = out.at(-1);
+    if (family !== null && family === lastFamily && actionKey(prev) === actionKey(rule)) {
+      // 匹配项在前、动作在后，与单条规则的写法一致
+      const merged = {};
+      for (const src of [prev, rule]) {
+        for (const [k, v] of Object.entries(src)) {
+          if (ACTION_KEYS.has(k)) continue;
+          merged[k] = Array.isArray(v) ? [...new Set([...(merged[k] ?? []), ...v])] : v;
+        }
+      }
+      for (const [k, v] of Object.entries(prev)) if (ACTION_KEYS.has(k)) merged[k] = v;
+      out[out.length - 1] = merged;
+      continue;
+    }
+    out.push(rule);
+    lastFamily = family;
+  }
+  return out;
+}
+
 /**
  * 整份规则表 → { rules, final, ruleSets }。
  * resolveTarget：组名 / 节点名 / 内置策略 → 动作（{ action, outbound? }）
@@ -176,5 +239,5 @@ export function translateRules(ruleStrings, { providers, resolveTarget }) {
     }
     rules.push({ ...translateMatcher(matcher, ctx), ...action });
   }
-  return { rules, final, ruleSets: ctx.ruleSets };
+  return { rules: mergeAdjacentRules(rules), final, ruleSets: ctx.ruleSets };
 }

@@ -8,9 +8,46 @@ import vm from 'node:vm';
 import generateMihomo from '../src/renderers/mihomo/index.js';
 import { createPlan } from '../src/core/planner.js';
 import { bundleStandalone } from '../scripts/build-standalone.mjs';
+import { RULES_BRANCH_BASE_URL } from '../src/policies/providers.js';
 
 const baseline = JSON.parse(fs.readFileSync(new URL('./fixtures/mihomo-baseline.json', import.meta.url), 'utf8'));
 const roundTrip = (value) => JSON.parse(JSON.stringify(value));
+// 基线之后有意的改动（理由见 src/renderers/mihomo/index.js 的注释）：对照 mihomo Prerelease-Alpha 去掉不再读取的
+// endpoint-independent-nat；本仓库 rules 分支（国内镜像）的规则集直连下载。旧脚本的输出套上这些改动后，其余内容仍须逐项相同
+const withIntendedChanges = (expected) => {
+  const out = roundTrip(expected);
+  assert.equal(out.tun['endpoint-independent-nat'], true, '基线里本来有 endpoint-independent-nat');
+  delete out.tun['endpoint-independent-nat'];
+  for (const p of Object.values(out['rule-providers'] ?? {})) if (p.url?.startsWith(RULES_BRANCH_BASE_URL)) p.proxy = 'DIRECT';
+  return out;
+};
+
+// 规则与 fake-ip-filter 改用 Prerelease-Alpha 的写法后，先展开回旧写法再比：inline 规则集换回原来的单条规则，
+// 规则模式的 fake-ip-filter 换回黑名单列表。展开只用 Mihomo 文档里的等价关系（domain 行为的 x / +.x 即 DOMAIN / DOMAIN-SUFFIX，
+// classical 的每行加上目标即原规则），不调用渲染器的合并逻辑
+const expandNewSyntax = (config) => {
+  const out = roundTrip(config);
+  const providers = out['rule-providers'];
+  const inline = Object.fromEntries(Object.entries(providers).filter(([, p]) => p.type === 'inline'));
+  const fromDomain = (entry, target) => (entry.startsWith('+.') ? `DOMAIN-SUFFIX,${entry.slice(2)},${target}` : `DOMAIN,${entry},${target}`);
+  out.rules = out.rules.flatMap((rule) => {
+    const [type, name, target, ...rest] = rule.split(',');
+    if (type !== 'RULE-SET' || !(name in inline) || rest.length) return [rule];
+    const p = inline[name];
+    return p.payload.map((e) => (p.behavior === 'domain' ? fromDomain(e, target) : `${e},${target}`));
+  });
+  assert.equal(out.dns['fake-ip-filter-mode'], 'rule');
+  delete out.dns['fake-ip-filter-mode'];
+  const filter = out.dns['fake-ip-filter'];
+  assert.equal(filter.at(-1), 'MATCH,fake-ip');
+  out.dns['fake-ip-filter'] = filter.slice(0, -1).flatMap((line) => {
+    const [type, name, action] = line.split(',');
+    assert.deepEqual([type, action], ['RULE-SET', 'real-ip'], line);
+    return name in inline ? inline[name].payload : [`rule-set:${name}`];
+  });
+  for (const name of Object.keys(inline)) delete providers[name];
+  return out;
+};
 
 test('基线：固定的是线上 rules 分支 6af54e18 的 script.js', () => {
   assert.equal(baseline.source.commit, '6af54e18ee85aeff353ca27a4851c50c25d30821');
@@ -21,7 +58,7 @@ test('基线：固定的是线上 rules 分支 6af54e18 的 script.js', () => {
 for (const [name, { input, expected }] of Object.entries(baseline.cases)) {
   test(`基线 ${name}：generateMihomo 与旧脚本输出相同，不改输入`, () => {
     const before = JSON.stringify(input);
-    assert.deepEqual(roundTrip(generateMihomo(input)), expected);
+    assert.deepEqual(expandNewSyntax(generateMihomo(input)), withIntendedChanges(expected));
     assert.equal(JSON.stringify(input), before);
   });
 }
@@ -44,6 +81,6 @@ test('独立脚本：打包结果带 MIT 声明，在空白环境里调用全局
   vm.runInContext(source, ctx);
   for (const [name, { input, expected }] of Object.entries(baseline.cases)) {
     const out = JSON.parse(vm.runInContext(`JSON.stringify(main(${JSON.stringify(input)}))`, ctx));
-    assert.deepEqual(out, expected, name);
+    assert.deepEqual(expandNewSyntax(out), withIntendedChanges(expected), name);
   }
 });

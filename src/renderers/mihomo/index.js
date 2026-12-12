@@ -3,10 +3,62 @@
 // 全文见 licenses/AIsouler-MyClash.txt），按本仓库精简版的改动。
 import { createPlan } from '../../core/planner.js';
 import { buildDns, HOSTS } from './dns.js';
+import { RULES_BRANCH_BASE_URL } from '../../policies/providers.js';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const GROUP_TYPES = { select: 'select', latency: 'url-test', fallback: 'fallback', balance: 'load-balance' };
+
+// 本仓库 rules 分支的规则集（国内镜像 jsdmirror）写 proxy: DIRECT 直连下载：不写时下载也按路由规则走，冷启动时规则集
+// 还没加载，请求落到 MATCH → 漏网之鱼，经境外节点去拉国内镜像。bett-rules 在境外 CDN，照旧按路由规则下载。
+// sing-box 的规则集同样直连下载（见 singbox/render.js 的 http_clients）
+const withDirectMirror = (providers) =>
+  Object.fromEntries(Object.entries(providers).map(([id, p]) => [id, p.url?.startsWith(RULES_BRANCH_BASE_URL) ? { ...p, proxy: 'DIRECT' } : p]));
 const EXCLUDE_TYPE_NAMES = { direct: 'DIRECT', http: 'Http', socks5: 'Socks5' };
+
+// 规则的 Mihomo 写法（文档 config/rule-providers：type: inline + payload）：规划里相邻、目标相同、不带参数的零散规则
+// （两条以上）收成一个 inline 规则集，rules 里只留一条 RULE-SET。相邻又同目标，先命中哪条都去同一个目标，分流结果不变。
+// 全是 DOMAIN / DOMAIN-SUFFIX 时用 domain 行为（域名树，x 即 DOMAIN，+.x 即 DOMAIN-SUFFIX），否则用 classical 照原样逐条写。
+// 正则类规则的值可能带逗号，IP 类规则涉及 no-resolve，都不收
+const INLINE_RULE_TYPES = new Set(['DOMAIN', 'DOMAIN-SUFFIX', 'DOMAIN-KEYWORD', 'DOMAIN-WILDCARD', 'PROCESS-NAME', 'PROCESS-NAME-WILDCARD', 'PROCESS-PATH', 'PROCESS-PATH-WILDCARD']);
+const DOMAIN_ENTRY = new Map([['DOMAIN', (v) => v], ['DOMAIN-SUFFIX', (v) => `+.${v}`]]);
+
+function simpleRule(rule) {
+  const parts = rule.split(',');
+  return parts.length === 3 && INLINE_RULE_TYPES.has(parts[0]) ? { type: parts[0], value: parts[1], target: parts[2] } : null;
+}
+
+/**
+ * 相邻同目标的零散规则 → inline 规则集，名字是「domain / process / rules-目标」，避开 taken 里已有的名字。
+ * O(规则数) 时间与空间
+ * @returns {{ rules: string[], providers: object }}
+ */
+export function inlineRuleRuns(rules, taken) {
+  const parsed = rules.map(simpleRule);
+  const used = new Set(taken);
+  const out = [];
+  const providers = {};
+  for (let i = 0; i < rules.length; ) {
+    let j = i + 1;
+    if (parsed[i]) while (j < rules.length && parsed[j]?.target === parsed[i].target) j++;
+    if (j - i < 2) {
+      out.push(rules[i++]);
+      continue;
+    }
+    const run = parsed.slice(i, j);
+    const { target } = run[0];
+    const isDomain = run.every((r) => DOMAIN_ENTRY.has(r.type));
+    const kind = isDomain ? 'domain' : run.every((r) => r.type.startsWith('PROCESS-')) ? 'process' : 'rules';
+    let name = `${kind}-${target}`;
+    for (let n = 2; used.has(name); n++) name = `${kind}-${target}-${n}`;
+    used.add(name);
+    providers[name] = isDomain
+      ? { type: 'inline', behavior: 'domain', payload: run.map((r) => DOMAIN_ENTRY.get(r.type)(r.value)) }
+      : { type: 'inline', behavior: 'classical', payload: run.map((r) => `${r.type},${r.value}`) };
+    out.push(`RULE-SET,${name},${target}`);
+    i = j;
+  }
+  return { rules: out, providers };
+}
 
 /** 公共组 → Mihomo proxy-groups 条目 */
 export function toMihomoGroup(g) {
@@ -47,6 +99,12 @@ const SNIFFER = {
   'skip-dst-address': ['10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/4', 'fc00::/7', 'fe80::/10', 'ff00::/8'],
 };
 
+// TUN 对照 mihomo Prerelease-Alpha（alpha-af0c8cd）的文档与源码：
+// - stack: mips 是 mihomo 自研协议栈，v1.19.31 起支持、v1.19.32 起是默认值；更早的内核不认，整份配置解析失败
+// - congestion-controller 只对 mips 栈生效（v1.19.32 起），bbr3 在 mipstack 的可选值里
+// - 不写 endpoint-independent-nat：v1.19.10 起（sing-tun 6649386「Always using endpointIndependentNat」）
+//   各协议栈的 UDP 总是端点无关 NAT，这一项不再被读取
+// - 不写 dns-mode（v1.19.33 起）：留空时 Windows、Linux 开了 auto-route 就按 hijack 处理，macOS 保持内核默认
 const TUN = {
   enable: true,
   stack: 'mips',
@@ -54,17 +112,18 @@ const TUN = {
   'strict-route': true,
   'auto-redirect': true,
   'auto-detect-interface': true,
-  'endpoint-independent-nat': true,
   'congestion-controller': 'bbr3',
   'dns-hijack': ['any:53', 'tcp://any:53'],
 };
 
 /** 公共规划 → 完整 Mihomo 配置（只取渲染需要的字段，sourceNodeCount 等元信息不进配置） */
 function renderMihomo(config, plan) {
+  const { dns, providers: dnsProviders } = buildDns(config.dns || {}, plan.nodes);
+  const inline = inlineRuleRuns(plan.rules, [...Object.keys(plan.providers), ...Object.keys(dnsProviders)]);
   return {
-    dns: buildDns(config.dns || {}, plan.nodes),
+    dns,
     hosts: clone(HOSTS),
-    rules: plan.rules,
+    rules: inline.rules,
     'mixed-port': 7890,
     'allow-lan': true,
     ipv6: true,
@@ -85,7 +144,7 @@ function renderMihomo(config, plan) {
     tun: clone(TUN),
     proxies: plan.nodes,
     'proxy-groups': plan.groups.map(toMihomoGroup),
-    'rule-providers': plan.providers,
+    'rule-providers': { ...withDirectMirror(plan.providers), ...inline.providers, ...dnsProviders },
   };
 }
 

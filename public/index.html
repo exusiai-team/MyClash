@@ -1588,10 +1588,10 @@ export function manualCopy(text, what) {
     const e = meta.engines || {};
     if (e.mihomo || e.singbox) {
       // 只是生成配置时对照的版本，不代表在各客户端里验证过
-      $('engine-versions').textContent = `· 配置按 Mihomo ${e.mihomo || '—'}、sing-box ${e.singbox || '—'} 的写法生成（目标版本，未在各客户端实测）`;
+      $('engine-versions').textContent = `· 配置按 Mihomo ${e.mihomo || '—'}、sing-box ${e.singbox || '—'} 的写法生成（只对照这两个预发布版，不兼顾更早的内核；未在各客户端实测）`;
       $('engine-versions').classList.remove('hidden');
     }
-  }).catch(() => {});
+  }).catch((e) => toast('读取公共选项失败（AI 链式地区与内核版本）：' + e.message, 'err'));
 })();
 </script>
 </body>
