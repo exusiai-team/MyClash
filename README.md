@@ -48,9 +48,9 @@ fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。�
 
 ## 使用
 
-1. 打开管理页，在最上方「订阅转换」按三步走：**1 添加来源**（每行一个机场订阅链接，离开输入框后自动遮蔽）→ **2 选择客户端** → **3 预览与导出**（节点数、跳过数、复制链接、下载、一键导入）
-2. 生成过的订阅会收进下方「我的合并订阅」，在那里编辑机场、前缀、节点筛选、AI 链式代理，或换 TOKEN、删除
-3. 在客户端加成**远程订阅**并开启自动更新（订阅卡片上的「首页」按钮会打开管理页并自动导入这个订阅）
+1. 打开管理页，按「新建订阅」，贴入每个机场的订阅链接并保存（前缀、倍率标注、节点筛选、AI 链式代理在同一页设置）
+2. 在「我的合并订阅」的卡片上选客户端（默认「自动识别」），按「复制链接」或一键导入；卡片上还能预览、编辑、换 TOKEN、删除
+3. 在客户端加成**远程订阅**并开启自动更新（客户端里的「首页」按钮会打开管理页并自动导入这个订阅）
 4. **关闭客户端的 DNS 覆写**（完整配置自带 DNS 设置）
 
 **订阅格式**：同一个 TOKEN，按 `format` 参数输出不同格式。显式的 `format` 优先于 User-Agent；参数非法或互相冲突返回 400。
@@ -208,7 +208,7 @@ GitHub Actions 每天（UTC+8 03:47，在代抓缓存之后）把每个合并订
 ### 从头设置
 
 1. 用非中国区的 Apple ID 在 App Store 购买安装 Shadowrocket
-2. iPhone 的 Safari 打开管理页，导入你的订阅（粘贴 TOKEN 或订阅链接），订阅卡片的客户端选「**小火箭**」（或在「订阅转换」第 2 步选小火箭，结果区按两步导入）
+2. iPhone 的 Safari 打开管理页，导入你的订阅（粘贴 TOKEN 或订阅链接），订阅卡片的客户端选「**小火箭**」
 3. 按「**导入节点到小火箭**」，跳到小火箭后确认添加订阅。
    也可以手动添加：复制订阅链接，在小火箭首页按右上角「+」，类型选 `Subscribe`，URL 贴上订阅链接后保存
 4. 回到管理页，按「**导入分流配置**」，跳到小火箭后在「配置」页点 `shadowrocket.conf` →「使用配置」。
@@ -340,7 +340,7 @@ MIHOMO=… SING_BOX=… npm run verify:rules -- rules-out                # 校�
 **本机预览**：`npm run preview:local` 在 `http://127.0.0.1:8790/demo.yaml` 提供脱敏的示例订阅源，并用 wrangler dev 的本地模式在 `http://127.0.0.1:8787/`（被占用就往后找）跑真实的 Worker 与管理页：
 
 - KV 放在临时目录，退出即删，不碰 `.wrangler/state` 与线上 KV；不读 `.dev.vars` / `.env`，`GITHUB_REPO`、`GITHUB_TOKEN` 置空，不会查询 GitHub 或触发 Actions
-- 管理页「订阅转换」第 1 步在本机页面多一个「使用示例」，填入示例源；示例节点只用来验证格式转换，不能联网。也可以粘贴自己的订阅，由本机 Worker 去抓，只存在这次预览的临时 KV
+- 在管理页「新建订阅」里把 `http://127.0.0.1:8790/demo.yaml` 当机场订阅贴进去；示例节点只用来验证格式转换，不能联网。也可以贴自己的订阅，由本机 Worker 去抓，只存在这次预览的临时 KV
 - 终端输出会把 TOKEN 与网址打码；加 `-- --check` 启动后自检（静态资源 + 示例转换成 YAML / JSON / 小火箭）后退出
 - sing-box 配置引用的 `singbox/*.srs` 来自线上 `rules` 分支，首发前本机生成的 sing-box 配置同样下载不到规则集（见「规则发布」）
 
@@ -373,7 +373,7 @@ MIHOMO=… SING_BOX=… npm run verify:rules -- rules-out                # 校�
 | `src/cache.js` | 代抓缓存的 KV 键名 |
 | `src/bestip.js` | best-ip 实测标签：KV 键名、节点指纹、结果精简与挂标签 |
 | `config/engines.json` | 生成配置对照的 Mihomo / sing-box 版本 |
-| `public/index.html` | 管理页；`public/converter.js`、`public/converter.css` 是首页的「订阅转换」 |
+| `public/index.html` | 管理页 |
 | `public/script.js`、`public/shadowrocket.conf` | 生成物（不进 git），由 `scripts/build-standalone.mjs` 离线生成，`npm test` 与 wrangler 构建前自动执行 |
 | `scripts/build-rules.mjs`、`scripts/verify-rules.mjs`、`scripts/rules/` | 构建与校验规则快照（`rules` 分支的内容） |
 | `scripts/verify-config.mjs` | 用真实内核检查生成的配置 |

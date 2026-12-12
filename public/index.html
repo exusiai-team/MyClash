@@ -364,7 +364,6 @@
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
 </style>
-<link rel="stylesheet" href="/converter.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -394,8 +393,6 @@
 <main>
   <!-- ===== 清单 ===== -->
   <div id="view-list">
-    <div id="converter"></div>
-
     <section class="card">
       <div class="card-head">
         <h2>我的合并订阅 <span class="count" id="count"></span></h2>
@@ -1541,15 +1538,6 @@
   if (history.state?.view === 'edit') history.replaceState(null, '');
   // 等清单清掉失效的 TOKEN 后再读同步状态，「立即同步」才不会用到失效的 TOKEN
   loadList().catch((e) => { $('list').innerHTML = '<p class="msg err">读取失败：' + escapeHtml(e.message) + '</p>'; }).finally(loadSync);
-  // 转换向导（/converter.js）生成成功后收进「我的合并订阅」：只记 TOKEN 与客户端、刷新清单，不跳转
-  window.addEventListener('myclash:created', (e) => {
-    const { token, format } = e.detail || {};
-    if (!/^[a-f0-9]{32}$/.test(token ?? '')) return;
-    addToken(token);
-    if (MODES.some(([id]) => id === format)) setMode(token, format);
-    loadList().catch(() => {});
-  });
-
   // 公共选项：整组链式的地区（新建订阅还没有 TOKEN，等不到 /sources）与生成配置对照的内核版本
   api('GET', '/meta').then((meta) => {
     if (!availableRegions.length) { availableRegions = meta.chainRegions || []; renderChain(); }
@@ -1562,6 +1550,5 @@
   }).catch(() => {});
 })();
 </script>
-<script type="module" src="/converter.js"></script>
 </body>
 </html>

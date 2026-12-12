@@ -5,7 +5,7 @@
 //   - KV 存在临时目录，退出即删，不碰 .wrangler/state 与线上 KV；
 //   - 只加载一个空的 env 文件，不读 .dev.vars / .env；GITHUB_REPO、GITHUB_TOKEN 置空，不会查询 GitHub 或触发 Actions；
 //   - 请求日志关闭（--log-level warn），转发的输出再把 TOKEN 与网址打码，订阅链接不会出现在终端里。
-// 也可以在页面里粘贴自己的 HTTP(S) 订阅：由本机 Worker 直接去抓，只存在这次预览的临时 KV 里。
+// 在管理页「新建订阅」里把示例源或自己的 HTTP(S) 订阅当机场订阅贴进去：由本机 Worker 直接去抓，只存在这次预览的临时 KV 里。
 // 加 --check：启动后自检（静态资源 + 示例转换成 YAML / JSON / 小火箭），完成即退出。
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const HOST = '127.0.0.1';
-const SOURCE_PORT = 8790; // 管理页的「使用示例」按这个端口填示例源
+const SOURCE_PORT = 8790; // 示例源的固定端口：在「新建订阅」里贴 http://127.0.0.1:8790/demo.yaml 即可
 const WORKER_PORTS = [8787, 8788, 8789, 8791, 8792, 8795, 8796, 8797, 8798, 8799]; // 跳过 8790 与验收用的 8793 / 8794
 const CHECK = process.argv.includes('--check');
 const READY_TIMEOUT_MS = 120_000;
@@ -108,8 +108,8 @@ async function selfCheck(base) {
     console.log(`${ok ? '✔' : '✖'} ${name}${detail ? `：${detail}` : ''}`);
   };
   const page = await get(`${base}/`);
-  check('管理页', page.res.ok && /<div id="converter">/.test(page.text), `HTTP ${page.res.status}`);
-  for (const asset of ['/converter.js', '/converter.css', '/script.js', '/shadowrocket.conf']) {
+  check('管理页', page.res.ok && page.text.includes('id="view-list"'), `HTTP ${page.res.status}`);
+  for (const asset of ['/script.js', '/shadowrocket.conf']) {
     const r = await get(`${base}${asset}`);
     check(`静态资源 ${asset}`, r.res.ok && !/^\s*<!doctype/i.test(r.text), `HTTP ${r.res.status} · ${r.text.length} 字节`);
   }
@@ -184,7 +184,7 @@ async function main() {
     '',
     `MyClash 本机预览：${base}/`,
     `示例订阅源：http://${HOST}:${SOURCE_PORT}/demo.yaml${demo.reused ? '（沿用已在运行的示例源）' : ''}`,
-    '在首页点「使用示例」只验证格式（示例节点不能联网）；也可以粘贴自己的 HTTP(S) 订阅，由本机 Worker 转换。',
+    '在「新建订阅」里把示例源当机场订阅贴进去，只验证格式（示例节点不能联网）；也可以贴自己的 HTTP(S) 订阅，由本机 Worker 转换。',
     'KV 是临时的，按 Ctrl+C 退出后清除。',
     '',
   ].join('\n'));
