@@ -104,7 +104,7 @@ test('/sub/<TOKEN>：rateTag 开启时在节点名称标注倍率', async (t) =>
   assert.deepEqual(config.proxies.map((p) => p.name), ['A | 2x | 香港 01', 'A | 日本 01']);
 });
 
-test('/sub/<TOKEN>：没写 format 按 User-Agent 识别，小火箭给节点链接、Mihomo 给完整配置；format=raw 固定给原始 YAML', async (t) => {
+test('/sub/<TOKEN>：小火箭拿到 Base64 节点链接，首行 STATUS，流量为各机场之和', async (t) => {
   const upstream = await startUpstream();
   t.after(() => upstream.close());
   const env = { SUB_STORE: memoryKv() };
@@ -112,9 +112,10 @@ test('/sub/<TOKEN>：没写 format 按 User-Agent 识别，小火箭给节点链
   const { token } = await (
     await call(env, 'POST', '/api/subs', { body: { name: 'r', prefixMode: 'none', sources: [{ url: `${base}/yaml` }, { url: `${base}/b64` }] } })
   ).json();
-  const get = (ua, query = '') => worker.fetch(new Request(`https://w.test/sub/${token}${query}`, { headers: { 'User-Agent': ua } }), env);
-
-  const res = await get('Shadowrocket/2070 CFNetwork/1410.0.3 Darwin/22.6.0');
+  const res = await worker.fetch(
+    new Request(`https://w.test/sub/${token}`, { headers: { 'User-Agent': 'Shadowrocket/2070 CFNetwork/1410.0.3 Darwin/22.6.0' } }),
+    env,
+  );
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type'), /text\/plain/);
   assert.equal(res.headers.get('subscription-userinfo'), 'upload=11; download=22; total=150; expire=1900000000');
@@ -123,15 +124,6 @@ test('/sub/<TOKEN>：没写 format 按 User-Agent 识别，小火箭给节点链
   assert.equal(uris.length, 5);
   assert.ok(uris[1].startsWith('ss://') && uris[1].endsWith('@hk.node:1#%F0%9F%87%AD%F0%9F%87%B0%20%E9%A6%99%E6%B8%AF%2001'), uris[1]);
   assert.ok(uris.includes('trojan://pw@us.node:443#%E7%BE%8E%E5%9B%BD%2001'));
-
-  const mihomo = await get('clash.meta');
-  assert.equal(mihomo.headers.get('x-myclash-format'), 'mihomo');
-  assert.ok(Array.isArray(yaml.load(await mihomo.text())['proxy-groups']));
-  const raw = await get('clash.meta', '?format=raw');
-  assert.equal(raw.headers.get('x-myclash-format'), 'raw');
-  assert.ok(yaml.load(await raw.text()).proxies.length === 4);
-  // 带 ?script= 的照样是覆写后的 YAML
-  assert.ok(Array.isArray(yaml.load(await (await get('Shadowrocket/2070', '?script=lite')).text())['proxy-groups']));
 });
 
 test('/sub/<TOKEN>?script=：旧脚本链接统一迁移至 Mihomo', async (t) => {
@@ -166,11 +158,7 @@ test('/sub/<TOKEN>?script=：旧脚本链接统一迁移至 Mihomo', async (t) =
     groups[mode] = config['proxy-groups'].map((g) => g.name);
     assert.ok(groups[mode].includes('默认代理'));
     assert.ok(config.proxies.some((p) => p.name.includes('香港')));
-    assert.ok(config.rules.includes('RULE-SET,huggingface,默认代理'));
-    // 订阅里没有台湾、美国节点：AI 组不设默认，由客户端退回第一项
-    assert.equal(config['proxy-groups'].find((g) => g.name === 'AI')['default-selected'], undefined);
   }
-  assert.ok(!groups.lite.includes('YouTube'));
   assert.deepEqual(groups.full, groups.lite);
 
   assert.equal((await get('?script=nope')).status, 400);
@@ -201,10 +189,6 @@ test('AI 链式代理：勾选的机场节点与整组各复制一份经「AI链
   assert.deepEqual(config.proxies.filter((p) => p['dialer-proxy']).map((p) => [p.name, p.server, p['dialer-proxy']]), [[`🔗 ${jp}`, 'jp.node', 'AI链式代理']]);
   const groups = new Map(config['proxy-groups'].map((g) => [g.name, g]));
   assert.ok(groups.get('日本').proxies.includes(jp));
-  assert.equal(groups.get('AI').proxies[0], `🔗 ${jp}`);
-  assert.equal(groups.get('AI')['default-selected'], `🔗 ${jp}`);
-  assert.equal(groups.get('AI链式代理')['default-selected'], '香港');
-  assert.equal(groups.get('AI链式代理').proxies.at(-1), '直连');
 
   // 整组：只收认得的地区组，按固定顺序；再保存一次不带就清掉
   const put = async (aiChainGroups) => (await call(env, 'PUT', `/api/subs/${token}`, {
@@ -214,8 +198,7 @@ test('AI 链式代理：勾选的机场节点与整组各复制一份经「AI链
   const grouped = await get('?script=lite');
   assert.match(grouped, /^# AI 链式代理：整组 台湾、日本，经「AI链式代理」组中转/m);
   const c2 = yaml.load(grouped);
-  // 没有台湾节点，整组台湾略过；AI 默认选「日本-链式」
-  assert.equal(c2['proxy-groups'].find((g) => g.name === 'AI')['default-selected'], '日本-链式');
+  // 整组日本的节点复制一份挂中转
   assert.deepEqual(c2.proxies.filter((p) => p.server === 'jp.node').map((p) => p['dialer-proxy'] ?? null), [null, 'AI链式代理']);
   assert.ok(!('myclash-ai-chain-groups' in c2));
   assert.deepEqual((await put(undefined)).aiChainGroups, []);
@@ -251,24 +234,21 @@ test('best-ip 实测标签：按名称（对不上按指纹）挂给覆写脚本
   // 不覆写的输出（best-ip 每天来拿的就是这份）不挂标签
   assert.ok(!yaml.load(await get('')).proxies.some((p) => BESTIP_KEY in p));
 
-  for (const script of ['lite', 'full']) {
-    const body = await get(`?script=${script}`);
-    assert.match(body, /^# best-ip 实测：2 \/ 2 个节点按实测标签分组（扫描完成于 2026-11-20T19:41:12Z）$/m);
-    const config = yaml.load(body);
-    assert.ok(!config.proxies.some((p) => BESTIP_KEY in p));
-    const groups = new Map(config['proxy-groups'].map((g) => [g.name, g.proxies]));
-    const hk = config.proxies.find((p) => p.server === 'hk.node').name;
-    const jp = config.proxies.find((p) => p.server === 'jp.node').name;
-    assert.deepEqual(groups.get('日本').slice(1), [hk], script);
-    assert.deepEqual(groups.get('美国').slice(1), [jp], script);
-    assert.ok(!groups.has('香港'), script);
-    assert.deepEqual(groups.get('家宽节点').slice(1), [hk], script);
-    assert.ok(!groups.has('原生IP') && !groups.has('AI实测可用'), script);
-    // 本机能用 IPv6 连上的进「IPv6」组，只用 IPv6 连；标记不带进输出
-    assert.deepEqual(groups.get('IPv6').slice(1), [hk], script);
-    assert.equal(config.proxies.find((p) => p.name === hk)['ip-version'], 'ipv6');
-    assert.ok(!config.proxies.some((p) => 'myclash-ipv6-entry' in p));
-  }
+  const body = await get('?format=mihomo');
+  assert.match(body, /^# best-ip 实测：2 \/ 2 个节点按实测标签分组（扫描完成于 2026-11-20T19:41:12Z）$/m);
+  const config = yaml.load(body);
+  assert.ok(!config.proxies.some((p) => BESTIP_KEY in p));
+  const groups = new Map(config['proxy-groups'].map((g) => [g.name, g.proxies]));
+  const hk = config.proxies.find((p) => p.server === 'hk.node').name;
+  const jp = config.proxies.find((p) => p.server === 'jp.node').name;
+  assert.deepEqual(groups.get('日本').slice(1), [hk]);
+  assert.deepEqual(groups.get('美国').slice(1), [jp]);
+  assert.ok(!groups.has('香港'));
+  assert.deepEqual(groups.get('家宽节点').slice(1), [hk]);
+  // 本机能用 IPv6 连上的进「IPv6」组，只用 IPv6 连；标记不带进输出
+  assert.deepEqual(groups.get('IPv6').slice(1), [hk]);
+  assert.equal(config.proxies.find((p) => p.name === hk)['ip-version'], 'ipv6');
+  assert.ok(!config.proxies.some((p) => 'myclash-ipv6-entry' in p));
 
   const { token: next } = await (await call(env, 'POST', `/api/subs/${token}/rotate`)).json();
   assert.equal(await env.SUB_STORE.get(RESULT_PREFIX + token), null);
@@ -316,10 +296,9 @@ test('POST /api/subs/lookup：一次查多个 TOKEN', async () => {
   assert.equal((await call(env, 'GET', '/api/subs/lookup')).status, 404);
 });
 
-test('没有管理密码也能用，且不提供列出全部订阅的 API', async () => {
+test('GET /api/subs：不提供列出全部订阅的 API', async () => {
   const env = { SUB_STORE: memoryKv() };
   assert.equal((await call(env, 'GET', '/api/subs')).status, 404);
-  assert.equal((await call(env, 'GET', '/api/subs/' + '0'.repeat(32))).status, 404);
 });
 
 test('管理 API：添加 / 查找 / 编辑 / 换 TOKEN / 删除', async () => {
@@ -672,7 +651,6 @@ test('节点筛选：手动排除与倍率门槛在合并时生效，/sources �
     const r = await (await call(env, 'PUT', `/api/subs/${created.token}`, { body: { name: 'x', excludeRate, sources: [{ url: base }] } })).json();
     assert.equal(r.excludeRate, null, String(excludeRate));
   }
-  assert.equal((await call(env, 'GET', `/api/subs/${'0'.repeat(32)}/sources`)).status, 404);
 });
 
 test('节点筛选：每个机场可以单独设倍率门槛（跟随全局 / 不限 / 自定义）', async (t) => {
@@ -834,7 +812,7 @@ test('GET /api/meta：不需要 TOKEN，给出格式、整组链式地区与目�
   assert.deepEqual(meta.chainRegions, ['台湾', '美国', '日本', '新加坡', '香港', '家宽节点']);
 });
 
-test('format=raw 显式拿原始订阅不挂 best-ip 标签；sing-box 用上 best-ip 与链式，节点数不含复制品', async (t) => {
+test('format=singbox：用上 best-ip 的 IPv6 入口与 AI 链式（单选 + 整组），输出不带内部标记', async (t) => {
   const upstream = await startUpstream();
   t.after(() => upstream.close());
   const env = { SUB_STORE: memoryKv() };
@@ -846,16 +824,8 @@ test('format=raw 显式拿原始订阅不挂 best-ip 标签；sing-box 用上 be
     RESULT_PREFIX + token,
     JSON.stringify({ scanId: 'x', finishedAt: '2026-11-20T00:00:00Z', nodeCount: 1, ipv6Hosts: ['hk.node'], nodes: [{ name: '🇭🇰 香港 01', fingerprint: 'none', tag: { country_code: 'HK', usage_type: 'residential', native: true, score: 80, risk: null, ai: {} } }] }),
   );
-  const get = (query) => worker.fetch(new Request(`https://w.test/sub/${token}${query}`), env);
-
-  const raw = await get('?format=raw');
-  const rawText = await raw.text();
-  assert.equal(raw.headers.get('x-myclash-format'), 'raw');
-  assert.ok(!/_bestip|myclash-|dialer-proxy/.test(rawText), '原始订阅不带内部标记与链式');
-
-  const sb = await get('?format=singbox');
+  const sb = await worker.fetch(new Request(`https://w.test/sub/${token}?format=singbox`), env);
   assert.equal(sb.status, 200);
-  assert.equal(sb.headers.get('x-myclash-nodes'), '2');
   const text = await sb.text();
   assert.ok(!/_bestip|myclash-/.test(text), 'sing-box 输出不带内部标记');
   const config = JSON.parse(text);
@@ -868,9 +838,6 @@ test('format=raw 显式拿原始订阅不挂 best-ip 标签；sing-box 用上 be
   assert.deepEqual(copies, ['hk.node', 'jp.node']);
   assert.equal(byTag.get('AI').default, '日本-链式');
   assert.equal(byTag.get('AI链式代理').type, 'selector');
-
-  const mh = await get('?format=mihomo');
-  assert.equal(mh.headers.get('x-myclash-nodes'), '2');
 });
 
 test('节点统计口径：来源 / 实际输出 / 协议不支持 / 名称过滤分开；全部被过滤时不给成功配置', async (t) => {

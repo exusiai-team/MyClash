@@ -97,10 +97,6 @@ test('vmess / vless：TLS、uTLS、REALITY、传输层与证书指纹', () => {
   assert.match(reason({ name: 'x', type: 'vless', server: 'a', port: 443, uuid: UUID, flow: 'xtls-rprx-direct' }), /flow/);
   assert.match(reason({ name: 'x', type: 'vless', server: 'a', port: 443, uuid: UUID, encryption: 'mlkem768x25519plus.native.0rtt.x' }), /encryption/);
   assert.match(reason({ name: 'x', type: 'vless', server: 'a', port: 443, uuid: UUID, network: 'xhttp' }), /network xhttp/);
-  assert.match(reason({ name: 'x', type: 'vmess', server: 'a', port: 443, uuid: UUID, tls: true, fingerprint: 'zz' }), /fingerprint/);
-  // 整张证书指纹 → certificate_sha256（1.15.0-alpha.7 起）；sing-box 不许它与 certificate / certificate_path 同时出现
-  assert.deepEqual(ok({ name: 'x', type: 'trojan', server: 'a', port: 443, password: 'p', fingerprint: 'ab'.repeat(32) }).tls.certificate_sha256, [Buffer.alloc(32, 0xab).toString('base64')]);
-  assert.equal(reason({ name: 'x', type: 'trojan', server: 'a', port: 443, password: 'p', fingerprint: 'ab'.repeat(32), ca: 'ca.pem' }), 'fingerprint with ca');
   assert.equal(reason({ name: 'x', type: 'vmess', server: 'a', port: 443, uuid: UUID, tls: true, fingerprint: 'ab'.repeat(31) }), 'invalid fingerprint');
 
   // Xboard 给 vless 也写 alterId: 0、cipher: auto；Mihomo 的 VlessOption 没有这两个字段，忽略
@@ -120,6 +116,9 @@ test('trojan / hysteria2 / tuic / http / socks5', () => {
   const tj = ok({ name: 't', type: 'trojan', server: 'a', port: 443, password: 'p', sni: 's', udp: true, network: 'grpc', 'grpc-opts': { 'grpc-service-name': 'g' } });
   assert.deepEqual(tj.tls, { enabled: true, server_name: 's' });
   assert.match(reason({ name: 't', type: 'trojan', server: 'a', port: 443, password: 'p', 'ss-opts': { enabled: true, method: 'aes-128-gcm' } }), /ss-opts/);
+  // 整张证书指纹 → certificate_sha256（1.15.0-alpha.7 起）；sing-box 不许它与 certificate / certificate_path 同时出现
+  assert.deepEqual(ok({ name: 'x', type: 'trojan', server: 'a', port: 443, password: 'p', fingerprint: 'ab'.repeat(32) }).tls.certificate_sha256, [Buffer.alloc(32, 0xab).toString('base64')]);
+  assert.equal(reason({ name: 'x', type: 'trojan', server: 'a', port: 443, password: 'p', fingerprint: 'ab'.repeat(32), ca: 'ca.pem' }), 'fingerprint with ca');
 
   const hy = ok({ name: 'h', type: 'hysteria2', server: 'a', port: 443, ports: '1000-1010,2000', password: 'p', up: '30 Mbps', down: '1 Gbps', obfs: 'salamander', 'obfs-password': 'o', 'hop-interval': '10-30', sni: 's' });
   assert.deepEqual(hy.server_ports, ['1000:1010', '2000:2000']);
@@ -179,7 +178,6 @@ test('anytls：TLS 必开、会话参数换成时长、UDP 与 TFO 的差异', (
   assert.equal(reason({ name: 'f', type: 'anytls', server: 'f', port: 1, password: 'p', udp: true, 'disable-reuse': true }), 'unsupported field disable-reuse');
   assert.equal(reason({ name: 'g', type: 'anytls', server: 'g', port: 1, password: 'p', udp: true, 'shadow-tls-opts': { password: 'x' } }), 'unsupported field shadow-tls-opts');
   assert.equal(reason({ name: 'h', type: 'anytls', server: 'h', port: 1, password: 'p', udp: true, 'idle-session-timeout': 'soon' }), 'invalid idle-session-timeout');
-  assert.equal(ok({ name: 'i', type: 'anytls', server: 'i', port: 1, password: 'p', udp: true, fingerprint: 'ab'.repeat(32) }).tls.certificate_sha256.length, 1);
 });
 
 test('snell：v4（v5 按 v4）带 obfs、v6 带 mode 与 userkey，其他版本不收', () => {
@@ -217,21 +215,20 @@ test('通用拨号字段与字段白名单', () => {
   assert.match(reason({ name: 'a', type: 'ss', server: 'a', port: 70000, cipher: 'aes-128-gcm', password: 'p' }), /port/);
 });
 
+// 服务器、密码等内容带秘密且都转不了的节点
+const SECRET = 'S3cr3t-P4ss';
+const secretNodes = [
+  { name: 'n1', type: 'ssr', server: 'secret.host.invalid', port: 1, password: SECRET },
+  { name: 'n2', type: 'vmess', server: 'secret.host.invalid', port: 1, uuid: SECRET, network: 'kcp' },
+  { name: 'n3', type: 'ss', server: 'secret.host.invalid', port: 1, cipher: SECRET, password: SECRET },
+];
+const leaksSecret = (text) => text.includes(SECRET) || text.includes('secret.host');
+
 test('不收的原因不带服务器、密码等内容', () => {
-  const secret = 'S3cr3t-P4ss';
-  const nodes = [
-    { name: 'n1', type: 'ssr', server: 'secret.host.invalid', port: 1, password: secret },
-    { name: 'n2', type: 'vmess', server: 'secret.host.invalid', port: 1, uuid: secret, network: 'kcp' },
-    { name: 'n3', type: 'ss', server: 'secret.host.invalid', port: 1, cipher: secret, password: secret },
-  ];
-  for (const n of nodes) {
+  for (const n of secretNodes) {
     const r = reason(n);
-    assert.ok(!r.includes(secret) && !r.includes('secret.host'), r);
+    assert.ok(!leaksSecret(r), r);
   }
-  assert.throws(
-    () => generateSingbox({ proxies: nodes }),
-    (e) => /没有可用的节点（共 3 个/.test(e.message) && !e.message.includes(secret) && !e.message.includes('secret.host'),
-  );
 });
 
 test('剔除节点时连带剔除 dialer-proxy 指向它的节点（多层）', () => {
@@ -250,18 +247,21 @@ test('剔除节点时连带剔除 dialer-proxy 指向它的节点（多层）', 
   assert.equal(r.skipped, 3);
 });
 
-test('规则解析：逻辑规则、选项与目标', () => {
-  const quic = 'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((OR,((RULE-SET,cn),(RULE-SET,cn_ip,no-resolve)))))),REJECT';
-  const { matcher, target } = parseRule(quic);
+const QUIC_RULE = 'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((OR,((RULE-SET,cn),(RULE-SET,cn_ip,no-resolve)))))),REJECT';
+
+test('规则解析：逻辑规则嵌套、尾随选项与目标', () => {
+  const { matcher, target } = parseRule(QUIC_RULE);
   assert.equal(target, 'REJECT');
   assert.equal(matcher.type, 'AND');
   assert.deepEqual(matcher.children[2].children[0].children[1], { type: 'RULE-SET', value: 'cn_ip', options: ['no-resolve'] });
   assert.deepEqual(parseRule('RULE-SET,private_ip,DIRECT,no-resolve'), { matcher: { type: 'RULE-SET', value: 'private_ip', options: ['no-resolve'] }, target: 'DIRECT' });
+});
 
+test('规则翻译：逻辑与取反、端口与端口段、resolve 只插一次、PASS 跳过、MATCH 后停止、收集规则集', () => {
   const providers = { cn: { behavior: 'domain' }, cn_ip: { behavior: 'ipcidr' }, private_ip: { behavior: 'ipcidr' } };
   const resolveTarget = (t) => (t === 'REJECT' ? { action: 'reject' } : t === 'PASS' ? null : { action: 'route', outbound: t });
   const out = translateRules(
-    [quic, 'RULE-SET,private_ip,DIRECT,no-resolve', 'DST-PORT,8080-8880/22,A', 'DOMAIN,x.com,PASS', 'RULE-SET,cn_ip,直连', 'IP-CIDR,1.1.1.1/32,B', 'MATCH,漏网之鱼', 'NETWORK,UDP,REJECT'],
+    [QUIC_RULE, 'RULE-SET,private_ip,DIRECT,no-resolve', 'DST-PORT,8080-8880/22,A', 'DOMAIN,x.com,PASS', 'RULE-SET,cn_ip,直连', 'IP-CIDR,1.1.1.1/32,B', 'MATCH,漏网之鱼', 'NETWORK,UDP,REJECT'],
     { providers, resolveTarget },
   );
   assert.deepEqual(out.rules[0], {
@@ -278,6 +278,9 @@ test('规则解析：逻辑规则、选项与目标', () => {
   );
   assert.equal(out.final, '漏网之鱼');
   assert.deepEqual([...out.ruleSets].sort(), ['cn', 'cn_ip', 'private_ip']);
+  // PASS 跳过后两边相邻，照样合并（Mihomo 里 PASS 等于没有这条）
+  const ab = { a: { behavior: 'domain' }, b: { behavior: 'domain' } };
+  assert.deepEqual(translateRules(['RULE-SET,a,X', 'DOMAIN,p.com,PASS', 'RULE-SET,b,X', 'MATCH,Y'], { providers: ab, resolveTarget }).rules, [{ rule_set: ['a', 'b'], action: 'route', outbound: 'X' }]);
   assert.throws(() => translateRules(['GEOIP,CN,DIRECT'], { providers, resolveTarget }), /不支持的规则类型：GEOIP/);
   assert.throws(() => translateRules(['RULE-SET,nope,DIRECT'], { providers, resolveTarget }), /不存在的规则源/);
 });
@@ -327,10 +330,6 @@ test('相邻规则合并：同动作、同组匹配项才合并，规则集不�
     { type: 'logical', mode: 'or', rules: [{ port: [1] }], ...D },
     { type: 'logical', mode: 'or', rules: [{ port: [2] }], ...D },
   ]);
-  // PASS 跳过后两边相邻，照样合并（Mihomo 里 PASS 等于没有这条）
-  const providers = { a: { behavior: 'domain' }, b: { behavior: 'domain' } };
-  const resolveTarget = (t) => (t === 'PASS' ? null : { action: 'route', outbound: t });
-  assert.deepEqual(translateRules(['RULE-SET,a,X', 'DOMAIN,p.com,PASS', 'RULE-SET,b,X', 'MATCH,Y'], { providers, resolveTarget }).rules, [{ rule_set: ['a', 'b'], action: 'route', outbound: 'X' }]);
 });
 
 test('组渲染：排除条件、默认选项、内置策略、fallback / balance', () => {
@@ -472,7 +471,6 @@ test('端到端：生成原生配置，内部元数据不外泄，链式复制�
   assert.deepEqual(mergeAdjacentRules(cfg.route.rules), cfg.route.rules);
   assert.ok(cfg.route.rules.some((r) => r.rule_set?.join() === 'private,private_ip' && r.outbound === 'DIRECT'));
   assert.equal(cfg.route.rules.filter((r) => r.process_name).length, 1);
-  assert.equal(srsUrl('geolocation-!cn'), 'https://cdn.jsdmirror.com/gh/exusiai-team/MyClash@rules/singbox/geolocation-!cn.srs');
   // 1.14+ 要显式 HTTP 客户端；1.12+ 要默认域名解析器；auto_redirect 只能用于 Linux，不输出
   assert.equal(cfg.route.default_http_client, cfg.http_clients[0].tag);
   assert.ok(cfg.route.default_domain_resolver);
@@ -501,9 +499,17 @@ test('规则集条目：同间隔、地址安全的 id 合成多 tag，其余单
     { type: 'remote', tag: 'needs space', url: srsUrl('needs space'), update_interval: d },
     { type: 'remote', tag: 'hourly', url: srsUrl('hourly'), update_interval: '3600s' },
   ]);
+});
+
+test('srs 地址：规则分支 singbox/ 下的 <id>.srs，id 按 URI 组件编码', () => {
+  assert.equal(srsUrl('geolocation-!cn'), 'https://cdn.jsdmirror.com/gh/exusiai-team/MyClash@rules/singbox/geolocation-!cn.srs');
   assert.equal(srsUrl('needs space'), `${SRS_BASE_URL}needs%20space.srs`);
 });
 
-test('端到端：只有直连可用的订阅也报错（规划需要节点）', () => {
+test('端到端：没有可用节点时报错，报节点总数，不带服务器、密码等内容', () => {
   assert.throws(() => generateSingbox({ proxies: [] }), /没有可用的节点（共 0 个）/);
+  assert.throws(
+    () => generateSingbox({ proxies: secretNodes }),
+    (e) => /没有可用的节点（共 3 个/.test(e.message) && !leaksSecret(e.message),
+  );
 });

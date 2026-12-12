@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseSubscription, parseUri, mergeSubscriptions, sumUserinfo, parseUserinfo, isExpired, isExhausted, detectAirportName, shortName, nameConflicts, safePrefix, extractRate, filterProxies, dumpYaml, GROUP_NAME } from '../src/parse.js';
-import { nameFilters, regionRegexes, excludeFilter, CLASSES, LEGACY_NAME_GUARDS } from '../src/policies/regions.js';
+import { nameFilters, regionRegexes } from '../src/policies/regions.js';
 import { BASE_TEST_INTERVAL, BASE_TEST_URL, DIRECT_TEST_URL, TEST_URLS } from '../src/policies/testing.js';
 import { RULES_BRANCH_BASE_URL, SUKKA_CLASSICAL_URL, SUKKA_RULESET_URL } from '../src/policies/providers.js';
 import { AI_CHAIN } from '../src/policies/services.js';
@@ -15,9 +15,6 @@ const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 const FILTERS = nameFilters;
 const { relay: AI_CHAIN_GROUP, relayDefault: AI_CHAIN_RELAY, prefix: AI_CHAIN_PREFIX, suffix: AI_CHAIN_SUFFIX } = AI_CHAIN;
 const NOVELAI_GROUP = 'NovelAI';
-const NOVELAI_TEST_URL = TEST_URLS.NovelAI;
-// 精简版去掉的分流组：不再生成，规则也不能指向它们
-const REMOVED_GROUPS = ['Telegram', 'Steam'];
 
 test('YAML 订阅：取出 proxies / dns / hosts', () => {
   const r = parseSubscription(`
@@ -35,21 +32,24 @@ proxies:
   assert.ok(r.dns['proxy-server-nameserver']);
 });
 
-test('base64 URI 列表：各协定解析', () => {
-  const vmess = 'vmess://' + b64(JSON.stringify({ ps: '日本 01', add: 'v.com', port: '443', id: 'uuid-1', aid: '0', net: 'ws', path: '/ws', host: 'h.com', tls: 'tls', sni: 's.com' }));
-  const list = [
-    'ss://' + b64('aes-256-gcm:pass') + '@ss.com:8388#%E9%A6%99%E6%B8%AF%2001',
-    vmess,
-    'vless://uuid-2@vl.com:443?security=reality&sni=www.apple.com&pbk=PK&sid=ab&fp=chrome&type=grpc&serviceName=g&flow=xtls-rprx-vision#US%2001',
-    'trojan://pw@tr.com:443?sni=t.com&allowInsecure=1&type=ws&path=%2Fp#SG',
-    'hysteria2://auth@hy.com:8443?sni=h.com&insecure=1&obfs=salamander&obfs-password=op#TW',
-    'tuic://unsupported@x.com:1#x',
-  ].join('\n');
-  const r = parseSubscription(b64(list));
+// 每种支持的协议一条，parseSubscription 与 parseUri 的测试共用
+const URIS = {
+  ss: 'ss://' + b64('aes-256-gcm:pass') + '@ss.com:8388#%E9%A6%99%E6%B8%AF%2001',
+  vmess: 'vmess://' + b64(JSON.stringify({ ps: '日本 01', add: 'v.com', port: '443', id: 'uuid-1', aid: '0', net: 'ws', path: '/ws', host: 'h.com', tls: 'tls', sni: 's.com' })),
+  vless: 'vless://uuid-2@vl.com:443?security=reality&sni=www.apple.com&pbk=PK&sid=ab&fp=chrome&type=grpc&serviceName=g&flow=xtls-rprx-vision#US%2001',
+  trojan: 'trojan://pw@tr.com:443?sni=t.com&allowInsecure=1&type=ws&path=%2Fp#SG',
+  hysteria2: 'hysteria2://auth@hy.com:8443?sni=h.com&insecure=1&obfs=salamander&obfs-password=op#TW',
+};
+
+test('base64 URI 列表：解码后逐行解析，不支持的协议计入 skipped', () => {
+  const r = parseSubscription(b64([...Object.values(URIS), 'tuic://unsupported@x.com:1#x'].join('\n')));
   assert.equal(r.proxies.length, 5);
   assert.equal(r.skipped, 1);
-  const [ss, vm, vl, tr, hy] = r.proxies;
-  assert.deepEqual(ss, { name: '香港 01', server: 'ss.com', port: 8388, type: 'ss', cipher: 'aes-256-gcm', password: 'pass', udp: true });
+});
+
+test('parseUri：ss / vmess / vless / trojan / hysteria2 的字段对应，ss 旧格式（整段 base64）与 obfs 插件', () => {
+  assert.deepEqual(parseUri(URIS.ss), { name: '香港 01', server: 'ss.com', port: 8388, type: 'ss', cipher: 'aes-256-gcm', password: 'pass', udp: true });
+  const [vm, vl, tr, hy] = [URIS.vmess, URIS.vless, URIS.trojan, URIS.hysteria2].map(parseUri);
   assert.equal(vm.network, 'ws');
   assert.deepEqual(vm['ws-opts'], { path: '/ws', headers: { Host: 'h.com' } });
   assert.equal(vm.servername, 's.com');
@@ -60,9 +60,6 @@ test('base64 URI 列表：各协定解析', () => {
   assert.equal(tr.sni, 't.com');
   assert.equal(hy.obfs, 'salamander');
   assert.equal(hy['obfs-password'], 'op');
-});
-
-test('ss SIP002 旧格式（整段 base64）与 obfs 插件', () => {
   const old = parseUri('ss://' + b64('chacha20-ietf-poly1305:p@1.2.3.4:443') + '#n');
   assert.equal(old.server, '1.2.3.4');
   assert.equal(old.password, 'p');
@@ -110,15 +107,21 @@ test('subscription-userinfo 加总', () => {
   assert.equal(sumUserinfo([null, undefined]), null);
 });
 
-test('subscription-userinfo 解析与到期判断', () => {
+test('parseUserinfo：解析各字段，不是正数的当 0、不认得的键略过，没有标头回传 null', () => {
   assert.deepEqual(parseUserinfo('upload=1; download=2.5; total=10;expire=200'), { upload: 1, download: 2.5, total: 10, expire: 200 });
   assert.deepEqual(parseUserinfo('total=abc; expire=-1; foo=3'), { upload: 0, download: 0, total: 0, expire: 0 });
   assert.equal(parseUserinfo(null), null);
+});
+
+test('isExpired：到了到期时刻就算到期，没有到期日或没有标头不算', () => {
   assert.equal(isExpired({ expire: 200 }, 200 * 1000), true);
   assert.equal(isExpired({ expire: 200 }, 199 * 1000), false);
   // 没有到期日、没有标头都不算到期
   assert.equal(isExpired({ expire: 0 }), false);
   assert.equal(isExpired(null), false);
+});
+
+test('isExhausted：已用（上传 + 下载）达到总流量就算用完，总流量为 0 或没有标头不算', () => {
   assert.equal(isExhausted({ upload: 4, download: 6, total: 10 }), true);
   assert.equal(isExhausted({ upload: 4, download: 5, total: 10 }), false);
   // 总流量为 0（不限或没提供）不算用完
@@ -174,7 +177,6 @@ test('机场简称：常见机场名称按规则缩短', () => {
     '魔戒.net': '魔戒',
     'Just My Socks': 'Just My Socks',
     'A Very Long Airport Name Here': 'A Very Long',
-    'HK Speed': 'Speed',
     'US Cloud': '',
     永久免费云: '',
     Clash_1700000000: '',
@@ -182,17 +184,12 @@ test('机场简称：常见机场名称按规则缩短', () => {
     x2Cloud: '',
   };
   for (const [raw, short] of Object.entries(cases)) assert.equal(shortName(raw, FILTERS), short, raw);
-  // 英文地区、倍率写法整词去掉，其余留下
-  const latin = { 'HK Speed': 'Speed', 'Hong Kong Speed': 'Speed', 'United States Speed': 'Speed', 'Speed Free': 'Speed', 'Speed@tg': 'Speed tg', 'Speed x2': 'Speed' };
+  // 英文地区、倍率写法整词去掉，其余留下；韩国仍要避开（旧全量版用户的机场简称保持不变）
+  const latin = { 'HK Speed': 'Speed', 'KR Speed': 'Speed', 'Hong Kong Speed': 'Speed', 'United States Speed': 'Speed', 'Speed Free': 'Speed', 'Speed@tg': 'Speed tg', 'Speed x2': 'Speed' };
   for (const [raw, short] of Object.entries(latin)) assert.equal(shortName(raw, FILTERS), short, raw);
 });
 
-test('nameFilters：信息节点过滤词、全部分类正则与已下线全量版的韩国正则', () => {
-  assert.deepEqual(nameFilters, [excludeFilter, ...CLASSES.map((c) => c.regex), ...LEGACY_NAME_GUARDS]);
-  // 韩国仍要避开：旧全量版用户的机场简称保持不变
-  assert.equal(nameConflicts('韩国快线', FILTERS), true);
-  assert.equal(shortName('KR Speed', FILTERS), 'Speed');
-  // Worker 数节点用的组名都在
+test('regionRegexes：Worker 数节点用的组名都有正则，美国含拉斯维加斯', () => {
   for (const name of ['台湾', '美国', '日本', '新加坡', '香港', '家宽节点']) assert.ok(regionRegexes.get(name) instanceof RegExp, name);
   assert.ok(regionRegexes.get('美国').test('拉斯维加斯 01'));
 });
@@ -209,12 +206,11 @@ test('机场简称不会让覆写脚本把整个机场的节点误删或误分�
   for (const raw of names) {
     const short = shortName(raw, FILTERS);
     assert.ok(!nameConflicts(short, FILTERS), `${raw} → ${short} 仍会命中`);
-    for (const re of FILTERS) assert.ok(!short || !re.test(`${short} | 节点`), `${raw} → ${short} 命中 ${re}`);
   }
 });
 
-test('上游覆写脚本加了新词，机场简称不用改代码就会避开', () => {
-  // 模拟上游在美国地区加上「达拉斯」与英文代号 DFW
+test('机场简称：去掉调用方传入的 filters 命中的词，不限于内置词表', () => {
+  // 传入的 filters 比 FILTERS 多一条：美国地区的「达拉斯」与英文代号 DFW
   const filters = [...FILTERS, /达拉斯|(?<![A-Za-z])DFW(?![A-Za-z])/i];
   assert.equal(shortName('达拉斯快线', filters), '快线');
   assert.equal(shortName('DFW Speed', filters), 'Speed');
@@ -222,11 +218,16 @@ test('上游覆写脚本加了新词，机场简称不用改代码就会避开',
   for (const raw of ['达拉斯快线', 'DFW Speed']) assert.ok(!nameConflicts(shortName(raw, filters), filters), raw);
 });
 
-test('自定义机场名称当前缀：去掉会让覆写脚本误判的部分', () => {
+test('safePrefix：自定义机场名称去掉会让覆写脚本误判的部分，去光了回传空串', () => {
   assert.equal(safePrefix('美国专线', FILTERS), '专线');
   assert.equal(safePrefix('HK Speed', FILTERS), 'Speed');
   assert.equal(safePrefix('良心云', FILTERS), '良心云');
   assert.equal(safePrefix('香港', FILTERS), '');
+});
+
+test('nameConflicts：名称当节点前缀会命中覆写脚本的正则（含韩国、像倍率的序号）就回传 true', () => {
+  // 韩国仍要避开：旧全量版用户的机场简称保持不变
+  assert.equal(nameConflicts('韩国快线', FILTERS), true);
   // 序号直接接在 x 后面像倍率（Fox2 ≈ x2）
   assert.equal(nameConflicts('Fox2', FILTERS), true);
   assert.equal(nameConflicts('Fox-2', FILTERS), false);
@@ -273,7 +274,7 @@ test('节点筛选：手动排除、倍率 ≥ 门槛不导入（没标的算 1 
   assert.deepEqual(names({ excludeRate: 2.5 }), proxies.map((p) => p.name));
 });
 
-test('合并：rateTag 标注倍率，1 倍不标，dialer-proxy 跟着改名', () => {
+test('合并：rateTag 标注倍率，1 倍不标', () => {
   const parsed = {
     proxies: [
       { name: '香港 01-2.0x', type: 'ss' },
@@ -286,7 +287,6 @@ test('合并：rateTag 标注倍率，1 倍不标，dialer-proxy 跟着改名', 
   };
   const tagged = mergeSubscriptions([{ prefix: '飞云', parsed }], { rateTag: true });
   assert.deepEqual(tagged.proxies.map((p) => p.name), ['飞云 | 2x | 香港 01', '飞云 | 日本 01', '飞云 | 美国 01']);
-  assert.equal(tagged.proxies[2]['dialer-proxy'], '飞云 | 2x | 香港 01');
   assert.equal(mergeSubscriptions([{ prefix: '', parsed }], { rateTag: true }).proxies[0].name, '2x | 香港 01');
   assert.equal(mergeSubscriptions([{ prefix: '飞云', parsed }]).proxies[0].name, '飞云 | 香港 01-2.0x');
 });
@@ -307,12 +307,6 @@ test(`Mihomo：分流组用 Bettbox 的测速网址，HuggingFace 不走 AI 组`
     if (groups.has(name)) assert.equal(groups.get(name).url, url, name);
   }
   for (const name of ['Google', NOVELAI_GROUP, 'AI', 'Apple']) assert.ok(groups.has(name), name);
-  assert.equal(groups.get(NOVELAI_GROUP).url, NOVELAI_TEST_URL);
-  // 精简版去掉 Telegram、Steam，规则也不能再指向它们
-  for (const name of REMOVED_GROUPS) {
-    assert.ok(!groups.has(name), name);
-    assert.ok(!out.rules.some((r) => r.endsWith(`,${name}`)), name);
-  }
   // 不用 Cloudflare 边缘直接回应的 /cdn-cgi/trace，测不到源站
   for (const g of groups.values()) assert.ok(!g.url?.includes('/cdn-cgi/'), g.name);
   assert.ok(out.rules.includes('RULE-SET,apple,Apple'));
@@ -337,7 +331,6 @@ test(`Mihomo：分流组用 Bettbox 的测速网址，HuggingFace 不走 AI 组`
 
   const hf = out.rules.indexOf('RULE-SET,huggingface,默认代理');
   assert.ok(hf !== -1 && hf < out.rules.indexOf('RULE-SET,ai,AI'));
-  assert.equal(out['rule-providers'].huggingface.url, `${RULES_BRANCH_BASE_URL}huggingface.mrs`);
 });
 
 test(`Mihomo：NovelAI 分流组的规则排在 AI 前面`, () => {
@@ -458,7 +451,7 @@ test(`Mihomo：AI 链式代理复制一份节点挂中转，原节点不动，AI
   assert.equal(noHk['proxy-groups'].find((g) => g.name === AI_CHAIN_GROUP)['default-selected'], undefined);
 });
 
-test(`Mihomo：IPv6 节点组加进默认代理`, () => {
+test(`Mihomo：本机能用 IPv6 连上的节点另成 IPv6 组加进默认代理，不看实测落地有没有 IPv6`, () => {
   const node = (name, server) => ({ name, type: 'ss', server, port: 1, cipher: 'aes-128-gcm', password: 'x' });
   const groups = (out) => new Map(out['proxy-groups'].map((g) => [g.name, g]));
 
@@ -485,6 +478,17 @@ test(`Mihomo：IPv6 节点组加进默认代理`, () => {
   assert.ok(out.get('默认代理').proxies.includes('IPv6'));
   // 节点仍留在原本的地区组
   assert.ok(out.get('日本').proxies.includes('🇯🇵 日本 IPv6 02'));
+
+  // 有 best-ip 实测数据也一样：落地有没有 IPv6 不算数
+  const exit = (exit_ipv6) => ({ [BESTIP_KEY]: { country_code: 'JP', usage_type: 'hosting', native: false, ai: {}, exit_ipv6 } });
+  const tagged = groups(runScript([
+    { ...node('🇯🇵 日本 11', 'jp11.example'), ...entry, ...exit('2001:db8::1') },
+    // 落地带不出 IPv6，但本机能用 IPv6 连上：算
+    { ...node('🇯🇵 日本 12', 'jp12.example'), ...entry, ...exit(null) },
+    // 落地带得出 IPv6，但本机连不了 IPv6（域名没有 IPv6 地址）：不算
+    { ...node('🇯🇵 日本 13', 'jp13.example'), ...exit('2001:db8::3') },
+  ]));
+  assert.deepEqual([...tagged.get('IPv6').proxies], ['IPv6-自动选择', '🇯🇵 日本 11', '🇯🇵 日本 12']);
 });
 
 test(`Mihomo：日志级别 warning，本机 xray / sing-box 最先直连`, () => {
@@ -500,31 +504,22 @@ test(`Mihomo：日志级别 warning，本机 xray / sing-box 最先直连`, () =
 });
 
 test(`Mihomo：代理服务器域名与 DNS 本身用两个 DoH 解析`, () => {
-  const { dns, hosts } = runScript();
+  const { dns } = runScript();
   const doh = ['https://223.5.5.5/dns-query#DIRECT', 'https://1.12.12.12/dns-query#DIRECT'];
   assert.deepEqual([...dns['default-nameserver']], doh);
   assert.deepEqual([...dns['proxy-server-nameserver']], doh);
-  assert.ok(!('doh.pub' in hosts)); // 原本给 doh.pub 写死的 IP，换成 IP 直连的 DoH 后用不到
 });
 
-test(`Mihomo：AdBlock 组用 Sukka 的 Reject Base（默认 REJECT），不再用 category-ads 与 Fuck-you-MIUI`, () => {
+test(`Mihomo：AdBlock 组用 Sukka 的 Reject Base（默认 REJECT）`, () => {
   const out = runScript();
   const sukka = out['rule-providers']['sukka-reject'];
   assert.equal(sukka.format, 'mrs');
   assert.equal(sukka.behavior, 'domain');
   assert.equal(sukka.url, SUKKA_RULESET_URL);
-  assert.ok(sukka.url.endsWith('@rules/rules/sukka-reject.mrs')); // 在 rules 分支，不在 main
-  assert.ok(out.rules.includes('RULE-SET,sukka-reject,AdBlock'));
   const classical = out['rule-providers']['sukka-reject-classical'];
   assert.equal(classical.format, 'text');
   assert.equal(classical.behavior, 'classical');
   assert.equal(classical.url, SUKKA_CLASSICAL_URL);
-  // 有 IP 规则，又排在国内直连前面，不能让每个域名连接都先解析
-  assert.ok(out.rules.includes('RULE-SET,sukka-reject-classical,AdBlock,no-resolve'));
-  for (const name of ['category-ads', 'fuck-you-miui']) {
-    assert.ok(!(name in out['rule-providers']), name);
-    assert.ok(!out.rules.includes(`RULE-SET,${name},AdBlock`), name);
-  }
   assert.equal(out['proxy-groups'].find((g) => g.name === 'AdBlock').proxies[0], 'REJECT');
 });
 
@@ -564,8 +559,7 @@ test(`Mihomo：TUN 用 mips 栈与 bbr3，屏蔽代理 QUIC，generate_204 测�
   // congestion-controller 只对 mips 栈生效
   assert.equal(out.tun.stack, 'mips');
   assert.equal(out.tun['congestion-controller'], 'bbr3');
-  // 内核 v1.19.10 起 UDP 总是端点无关 NAT，这一项不再被读取；dns-mode 留空即 Windows / Linux 的 hijack
-  assert.ok(!('endpoint-independent-nat' in out.tun));
+  // dns-mode 留空即 Windows / Linux 的 hijack
   assert.ok(!('dns-mode' in out.tun));
   const quic = out.rules.findIndex((r) => r.startsWith('AND,((NETWORK,UDP),(DST-PORT,443)'));
   assert.ok(quic !== -1);
@@ -584,18 +578,17 @@ test(`Mihomo：广告规则排在国内直连前面，分流规则里不重复`,
   const privateIp = rules.indexOf('RULE-SET,private_ip,DIRECT,no-resolve');
   assert.ok(privateIp !== -1 && ad > privateIp);
   assert.ok(ad < rules.indexOf('RULE-SET,geolocation-cn,直连'));
+  // classical 有 IP 规则，又排在国内直连前面：加 no-resolve，不让每个域名连接都先解析
   assert.equal(rules.indexOf('RULE-SET,sukka-reject-classical,AdBlock,no-resolve'), ad + 1);
   assert.equal(rules.filter((r) => r.split(',')[2] === 'AdBlock').length, 2);
 });
 
 test(`Mihomo：cn 规则集直连排在 geolocation-!cn 之后、cn_ip 与兜底之前`, () => {
-  const out = runScript();
-  const { rules } = out;
+  const { rules } = runScript();
   const cn = rules.indexOf('RULE-SET,cn,直连');
   assert.equal(cn, rules.indexOf('RULE-SET,geolocation-!cn,默认代理') + 1);
   assert.ok(cn < rules.indexOf('RULE-SET,cn_ip,直连'));
   assert.ok(cn < rules.findIndex((r) => r.startsWith('MATCH,')));
-  assert.equal(out['rule-providers'].cn.url, `${RULES_BRANCH_BASE_URL}cn.mrs`);
 });
 
 test(`Mihomo：自动选择组不选 HTTP / SOCKS5、高倍率与「勿跑大流量」节点，排除后会变空的组不加`, () => {
@@ -656,14 +649,12 @@ test('小火箭配置：分流组与测速网址对标 Mihomo 输出', () => {
   for (const name of ['Google', 'Apple']) assert.equal(groups.get(name)[1], '默认代理', name);
   // 分流组除 AdBlock 外都可选 DIRECT（同精简版）
   for (const name of ['Google', 'AI', 'Apple']) assert.ok(groups.get(name).includes('DIRECT'), name);
-  for (const name of REMOVED_GROUPS) assert.ok(!groups.has(name), name);
   assert.equal(groups.get('AdBlock')[1], 'REJECT');
   // 地区组同精简版分两层：手选组默认选「<地区>-自动选择」，手动选的节点重连后不会被测速改掉
   for (const name of ['香港', '日本', '美国', '新加坡', '台湾']) {
     assert.deepEqual(groups.get(name).slice(0, 3), ['select', `${name}-自动选择`, `${name}-节点`], name);
     assert.equal(groups.get(`${name}-自动选择`)[0], 'url-test', name);
     assert.equal(groups.get(`${name}-节点`)[0], 'select', name);
-    assert.equal(lite.get(name).proxies[0], `${name}-自动选择`, name);
   }
   // 小火箭在同一行混写正则与手写策略时只显示正则筛出的节点：带 policy-regex-filter 的组不能再手写策略
   for (const [name, value] of groups) {

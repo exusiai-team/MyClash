@@ -20,7 +20,7 @@ function labelWildcardRegex(domain) {
 }
 
 // DOMAIN-WILDCARD：* 匹配任意字符，? 匹配一个字符
-export function wildcardRegex(pattern) {
+function wildcardRegex(pattern) {
   return `^${[...pattern].map((c) => (c === '*' ? '.*' : c === '?' ? '.' : escapeRegex(c))).join('')}$`;
 }
 

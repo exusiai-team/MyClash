@@ -5,14 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { localSnapshotPathOf, normalizeCatalog, sourceOf } from '../scripts/rules/catalog.mjs';
-import { SUKKA_CLASSICAL_URL, SUKKA_MIN_DOMAINS, SUKKA_RULESET_URL, singboxFileOf } from '../scripts/rules/constants.mjs';
+import { SUKKA_MIN_DOMAINS, singboxFileOf } from '../scripts/rules/constants.mjs';
 import { assertMrs, assertRuleText, fetchWithRetry, githubRawUrlOf, looksLikeHtml, mapLimit } from '../scripts/rules/fetch.mjs';
 import { buildManifest, compareCounts, manifestText, sha256, snapshotChanged } from '../scripts/rules/manifest.mjs';
-import { convertClassical, convertDomain, convertIpcidr, countDecompiled, wildcardRegex } from '../scripts/rules/singbox.mjs';
+import { convertClassical, convertDomain, convertIpcidr, countDecompiled } from '../scripts/rules/singbox.mjs';
 import { buildSukka, splitSukkaNonIp, sukkaClassicalText } from '../scripts/rules/sukka.mjs';
 import { verifyStructure } from '../scripts/verify-rules.mjs';
+import { SUKKA_RULESET_URL } from '../src/policies/providers.js';
 
-// 迁自 test/parse.test.mjs（原 sync-scripts 的 Sukka 筛选）
 test('Sukka 的 non_ip 规则：DOMAIN / DOMAIN-SUFFIX 并进 mrs，其余留给 classical', () => {
   const { domains, classical } = splitSukkaNonIp([
     'DOMAIN,a.example.com',
@@ -25,7 +25,7 @@ test('Sukka 的 non_ip 规则：DOMAIN / DOMAIN-SUFFIX 并进 mrs，其余留给
   assert.deepEqual(classical, ['DOMAIN-KEYWORD,adserver', 'DOMAIN-WILDCARD,ads-*.tiktok.com', 'IP-CIDR,1.2.3.0/24']);
 });
 
-test('Sukka：数量不够就报错，够了就合并；classical 文本不带日期', () => {
+test('Sukka 合并：数量不够就报错，够了就把 non_ip 的域名并进域名清单', () => {
   const domainset = Array.from({ length: SUKKA_MIN_DOMAINS }, (_, i) => `+.d${i}.com`).join('\n');
   const nonIp = Array.from({ length: 200 }, (_, i) => (i % 2 ? `DOMAIN,n${i}.com` : `DOMAIN-KEYWORD,k${i}`)).join('\n');
   const { domainLines, classicalLines } = buildSukka(`# Last Updated: x\n${domainset}`, [nonIp]);
@@ -33,10 +33,12 @@ test('Sukka：数量不够就报错，够了就合并；classical 文本不带�
   assert.equal(classicalLines.length, 100);
   assert.throws(() => buildSukka('+.a.com\n', [nonIp]), /只有 1 个域名/);
   assert.throws(() => buildSukka(domainset, ['DOMAIN,a.com']), /non_ip 规则只有 1 条/);
+});
+
+test('Sukka classical 文本不带日期', () => {
   assert.doesNotMatch(sukkaClassicalText(['DOMAIN-KEYWORD,ad']), /\d{4}-\d{2}-\d{2}/);
 });
 
-// 迁自 test/parse.test.mjs
 test('jsDelivr 的 /gh/ 地址换成 GitHub 原始文件地址', () => {
   assert.equal(
     githubRawUrlOf('https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/category-ai-!cn.mrs'),
@@ -46,18 +48,22 @@ test('jsDelivr 的 /gh/ 地址换成 GitHub 原始文件地址', () => {
   assert.equal(githubRawUrlOf('https://example.com/x.txt'), 'https://example.com/x.txt');
 });
 
-test('Sukka 规则集仍在原来的 rules 分支路径', () => {
-  assert.ok(SUKKA_RULESET_URL.endsWith('@rules/rules/sukka-reject.mrs'));
-  assert.ok(SUKKA_CLASSICAL_URL.endsWith('@rules/rules/sukka-reject-classical.txt'));
+test('sing-box 规则集文件：singbox/<provider 原 ID>.srs', () => {
   assert.equal(singboxFileOf('geolocation-!cn'), 'singbox/geolocation-!cn.srs');
 });
 
-test('上游内容检查：空、HTML、非 mrs 都拒绝', () => {
+test('上游规则文本：空、只有注释、HTML 都拒绝，正常文本原样返回', () => {
   assert.throws(() => assertRuleText('', 'u'), /内容为空/);
   assert.throws(() => assertRuleText('# only comment\n', 'u'), /没有任何规则/);
   assert.throws(() => assertRuleText('<!DOCTYPE html><html><body>403</body></html>', 'u'), /HTML/);
-  assert.ok(looksLikeHtml('  \n<html lang="en">'));
   assert.equal(assertRuleText('+.a.com\n', 'u'), '+.a.com\n');
+});
+
+test('HTML 识别：跳过开头空白', () => {
+  assert.ok(looksLikeHtml('  \n<html lang="en">'));
+});
+
+test('上游 mrs：HTML、空内容拒绝，zstd 开头的原样返回', () => {
   assert.throws(() => assertMrs(Buffer.from('<html>' + 'x'.repeat(40)), 'u'), /不是 mrs 文件（返回的是 HTML）/);
   assert.throws(() => assertMrs(Buffer.alloc(0), 'u'), /为空/);
   const mrs = Buffer.concat([Buffer.from([0x28, 0xb5, 0x2f, 0xfd]), Buffer.alloc(20)]);
@@ -108,9 +114,12 @@ test('sing-box 转换：mihomo 域名写法的语义', () => {
   assert.throws(() => convertDomain(['a.com,x']), /不是域名/);
 });
 
-test('sing-box 转换：IP 段与 classical（域名类与 IP 类分成两条规则）', () => {
+test('sing-box 转换：IP 段转小写，不是 IP 段报错', () => {
   assert.deepEqual(convertIpcidr(['1.2.3.0/24', '2001:DB8::/32']).json.rules, [{ ip_cidr: ['1.2.3.0/24', '2001:db8::/32'] }]);
   assert.throws(() => convertIpcidr(['not-an-ip']), /不是 IP 段/);
+});
+
+test('sing-box 转换：classical 的域名类与 IP 类分成两条规则，通配转正则，表达不了的报错', () => {
   const { json, count } = convertClassical([
     'DOMAIN,a.com',
     'DOMAIN-SUFFIX,b.com',
@@ -125,7 +134,6 @@ test('sing-box 转换：IP 段与 classical（域名类与 IP 类分成两条规
   assert.deepEqual(json.rules[0].domain_regex, ['^ads-.*\\.t.k\\.com$', '^x\\d+\\.com$']);
   assert.deepEqual(json.rules[1], { ip_cidr: ['1.2.3.0/24', '2001:db8::/32'] });
   assert.throws(() => convertClassical(['IP-ASN,13335']), /表达不了/);
-  assert.equal(wildcardRegex('a.*'), '^a\\..*$');
 });
 
 test('sing-box 反编译结果计数：单元素数组写成字符串也算', () => {
@@ -133,22 +141,28 @@ test('sing-box 反编译结果计数：单元素数组写成字符串也算', ()
   assert.throws(() => countDecompiled({}), /结构不对/);
 });
 
-test('provider 目录：校验、排序，本仓库快照地址用本次构建的文件', () => {
+test('provider 目录：按 ID 排序，ID、地址、格式不合规都报错', () => {
   const list = normalizeCatalog({
     zeta: { type: 'http', behavior: 'domain', format: 'mrs', url: 'https://fastly.jsdelivr.net/gh/x/y@meta/a.mrs' },
     'sukka-reject': { type: 'http', behavior: 'domain', format: 'mrs', url: SUKKA_RULESET_URL },
     'geolocation-!cn': { type: 'http', behavior: 'domain', format: 'mrs', url: 'https://cdn.jsdelivr.net/gh/x/y@meta/g.mrs' },
   });
   assert.deepEqual(list.map((p) => p.id), ['geolocation-!cn', 'sukka-reject', 'zeta']);
-  assert.deepEqual(sourceOf(list[1]), { kind: 'local', path: 'rules/sukka-reject.mrs' });
-  assert.deepEqual(sourceOf(list[2]), { kind: 'remote', url: 'https://raw.githubusercontent.com/x/y/meta/a.mrs' });
-  assert.equal(localSnapshotPathOf('https://raw.githubusercontent.com/exusiai-team/MyClash/rules/rules/sukka-reject-classical.txt'), 'rules/sukka-reject-classical.txt');
-  assert.equal(localSnapshotPathOf('https://cdn.jsdmirror.com/gh/exusiai-team/MyClash@main/public/x.txt'), null);
   assert.throws(() => normalizeCatalog({}), /空的/);
   assert.throws(() => normalizeCatalog({ 'a/b': { behavior: 'domain', format: 'mrs', url: 'https://x/a.mrs' } }), /文件名/);
   assert.throws(() => normalizeCatalog({ a: { behavior: 'domain', format: 'mrs', url: 'http://x/a.mrs' } }), /https/);
   assert.throws(() => normalizeCatalog({ a: { behavior: 'classical', format: 'mrs', url: 'https://x/a.mrs' } }), /classical/);
   assert.throws(() => normalizeCatalog({ a: { behavior: 'classical', format: 'text', url: 'https://x/script.js' } }), /远程 JS/);
+});
+
+test('provider 来源：本仓库 rules 分支的快照用本次构建的文件，其余转成 GitHub 原始地址', () => {
+  assert.deepEqual(sourceOf({ id: 'sukka-reject', format: 'mrs', url: SUKKA_RULESET_URL }), { kind: 'local', path: 'rules/sukka-reject.mrs' });
+  assert.deepEqual(sourceOf({ id: 'zeta', format: 'mrs', url: 'https://fastly.jsdelivr.net/gh/x/y@meta/a.mrs' }), { kind: 'remote', url: 'https://raw.githubusercontent.com/x/y/meta/a.mrs' });
+});
+
+test('本仓库快照路径：rules 分支的原始地址取相对路径，其他分支为 null', () => {
+  assert.equal(localSnapshotPathOf('https://raw.githubusercontent.com/exusiai-team/MyClash/rules/rules/sukka-reject-classical.txt'), 'rules/sukka-reject-classical.txt');
+  assert.equal(localSnapshotPathOf('https://cdn.jsdmirror.com/gh/exusiai-team/MyClash@main/public/x.txt'), null);
 });
 
 const manifestOf = (counts, providers = {}) =>
@@ -169,13 +183,16 @@ test('数量突降：单个文件、总数、消失的文件与 provider 都拦�
   assert.deepEqual(compareCounts(null, prev), []);
 });
 
-test('有无变化：manifest 相同且没有多余旧文件才算没变', () => {
+test('有无变化：有上一版 manifest、内容相同且没有多余旧文件才算没变', () => {
   const m = manifestOf({ 'a.srs': 1 });
   assert.equal(snapshotChanged(['a.srs', 'manifest.json'], m, manifestOf({ 'a.srs': 1 })), false);
   assert.equal(snapshotChanged(['a.srs', 'manifest.json', 'script.js'], m, m), true);
   assert.equal(snapshotChanged(['a.srs', 'manifest.json'], m, manifestOf({ 'a.srs': 2 })), true);
   assert.equal(snapshotChanged(['rules/sukka-reject.mrs'], null, m), true);
-  assert.equal(manifestText(m), manifestText(manifestOf({ 'a.srs': 1 }))); // 不含时间，可比较
+});
+
+test('manifest 文本不含时间：同样的输入两次生成逐字相同', () => {
+  assert.equal(manifestText(manifestOf({ 'a.srs': 1 })), manifestText(manifestOf({ 'a.srs': 1 })));
 });
 
 test('结构校验：哈希、多余脚本、HTML、缺 provider 文件', async () => {

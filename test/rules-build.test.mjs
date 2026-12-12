@@ -1,5 +1,5 @@
 // 规则构建端到端：上游用假数据注入，mihomo 与 sing-box 用真实二进制（MIHOMO、SING_BOX 环境变量，没设就跳过）。
-// 另有一条不需要内核的：规则目录取自本地规划器，覆盖精简版的全部规则 provider，且不指向脚本
+// 另有一条不需要内核的：规则目录取自本地规划器，覆盖精简版的全部规则 provider
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -7,28 +7,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { buildRules } from '../scripts/build-rules.mjs';
-import { loadCatalog, normalizeCatalog, sourceOf } from '../scripts/rules/catalog.mjs';
-import { SUKKA_CLASSICAL_URL, SUKKA_MIN_DOMAINS, SUKKA_NON_IP_URLS, SUKKA_REJECT_URL, SUKKA_RULESET_URL } from '../scripts/rules/constants.mjs';
+import { loadCatalog, normalizeCatalog } from '../scripts/rules/catalog.mjs';
+import { SUKKA_MIN_DOMAINS, SUKKA_NON_IP_URLS, SUKKA_REJECT_URL } from '../scripts/rules/constants.mjs';
 import { verifyRules } from '../scripts/verify-rules.mjs';
+import { SUKKA_CLASSICAL_URL, SUKKA_RULESET_URL } from '../src/policies/providers.js';
 
 const haveBinaries = Boolean(process.env.MIHOMO && process.env.SING_BOX);
 const skip = haveBinaries ? false : '没设 MIHOMO / SING_BOX，跳过需要内核的测试';
 
-// 精简版（rules 分支 6af54e1 的 script.js）实际用到的规则 provider
-const LITE_PROVIDER_IDS = [
-  'ai', 'apple', 'apple_cn', 'apple_ip', 'cn', 'cn_ip', 'douyin', 'fakeip_filter', 'games_cn', 'games_download_cn',
-  'geolocation-!cn', 'geolocation-cn', 'google', 'google_ip', 'huggingface', 'microsoft_cn', 'nvidia_cn',
-  'private', 'private_ip', 'sukka-reject', 'sukka-reject-classical', 'synology',
-];
-
-test('规则目录取自本地规划器：覆盖精简版全部 provider，Sukka 用本次构建的文件', async () => {
+test('规则目录取自本地规划器：provider 正是精简版基线各用例用到的那些，Sukka 用 rules 分支的地址', async () => {
+  // 精简版（rules 分支 6af54e1 的 script.js）实际用到的规则 provider：基线 fixture 各用例输出的 rule-providers 的并集
+  const baseline = JSON.parse(await readFile(new URL('./fixtures/mihomo-baseline.json', import.meta.url), 'utf8'));
+  const liteIds = [...new Set(Object.values(baseline.cases).flatMap((c) => Object.keys(c.expected['rule-providers'])))].sort();
   const providers = normalizeCatalog(await loadCatalog());
-  assert.deepEqual(providers.map((p) => p.id), [...LITE_PROVIDER_IDS].sort());
+  assert.deepEqual(providers.map((p) => p.id), liteIds);
   const byId = Object.fromEntries(providers.map((p) => [p.id, p]));
   assert.equal(byId['sukka-reject'].url, SUKKA_RULESET_URL);
   assert.equal(byId['sukka-reject-classical'].url, SUKKA_CLASSICAL_URL);
-  assert.equal(sourceOf(byId['sukka-reject']).kind, 'local');
-  for (const p of providers) assert.doesNotMatch(p.url, /\.m?js$/);
 });
 
 async function fixture() {

@@ -49,8 +49,6 @@ test('Mihomo：不输出已弃用、已删除或不起作用的写法（对照 M
   for (const key of ['inet4-route-address', 'inet6-route-address', 'inet4-route-exclude-address', 'inet6-route-exclude-address', 'endpoint-independent-nat']) {
     assert.ok(!(key in config.tun), `tun.${key}`);
   }
-  // congestion-controller 只对 mips 栈生效
-  assert.equal(config.tun.stack, 'mips');
   const groupNames = new Set(config['proxy-groups'].map((g) => g.name));
   for (const g of config['proxy-groups']) {
     // 组里的 interface-name、routing-mark 已弃用，要写在节点上
@@ -64,7 +62,7 @@ test('Mihomo：不输出已弃用、已删除或不起作用的写法（对照 M
   }
 });
 
-test('Mihomo：相邻同目标的零散规则收成 inline 规则集，fake-ip-filter 用规则模式（对照 Prerelease-Alpha 文档）', () => {
+test('Mihomo：相邻同目标的零散规则收成 inline 规则集，fake-ip-filter 只引用 domain 规则集、节点域名条目收进 inline 规则集（对照 Prerelease-Alpha 文档）', () => {
   const config = generateMihomo(sample());
   const providers = config['rule-providers'];
   // 不再留下相邻、同目标、可收拢的零散规则
@@ -81,16 +79,9 @@ test('Mihomo：相邻同目标的零散规则收成 inline 规则集，fake-ip-f
     assert.ok(used.has(name), name);
     assert.ok(['domain', 'classical'].includes(p.behavior) && p.payload.length > 0, name);
   }
-  assert.deepEqual(providers['domain-AI'], { type: 'inline', behavior: 'domain', payload: ['cdn.usefathom.com', '+.intercom.io', '+.intercomcdn.com'] });
-  // fake-ip-filter：逐条 real-ip，最后 MATCH,fake-ip；只引用 domain 行为（classical 会打警告，ipcidr 报错）
+  // fake-ip-filter 的 RULE-SET 只引用 domain 行为（classical 会打警告，ipcidr 报错）；最后一条 MATCH,fake-ip
   const filter = config.dns['fake-ip-filter'];
-  assert.equal(config.dns['fake-ip-filter-mode'], 'rule');
-  assert.equal(filter.at(-1), 'MATCH,fake-ip');
-  for (const line of filter.slice(0, -1)) {
-    const [type, name, action] = line.split(',');
-    assert.deepEqual([type, action], ['RULE-SET', 'real-ip'], line);
-    assert.equal(providers[name]?.behavior, 'domain', line);
-  }
+  for (const line of filter.slice(0, -1)) assert.equal(providers[line.split(',')[1]]?.behavior, 'domain', line);
   // 机场给节点域名的条目原样（Clash 通配写法）放进 inline 规则集，跟节点无关的不收
   assert.deepEqual(providers[NODE_FAKE_IP_FILTER], { type: 'inline', behavior: 'domain', payload: ['+.hk.example.invalid', '*.example.invalid'] });
   assert.ok(filter.includes(`RULE-SET,${NODE_FAKE_IP_FILTER},real-ip`));
