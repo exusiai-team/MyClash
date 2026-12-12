@@ -1,12 +1,12 @@
 import { parseSubscription, mergeSubscriptions, filterProxies, extractRate, sumUserinfo, parseUserinfo, isExpired, isExhausted, dumpConfig, detectAirportName, nameConflicts, safePrefix } from './parse.js';
 import { cacheKey, CACHE_TTL_SECONDS } from './cache.js';
-import { isShadowrocket, toShadowrocket } from './rocket.js';
-import { RESULT_PREFIX, RESULT_TTL_SECONDS, BESTIP_KEY, IPV6_ENTRY_KEY, attachTags, markIpv6Entry } from './bestip.js';
-import liteScript, { nameFilters as liteFilters, regionRegexes as liteRegions } from './overrides/lite.js';
-import fullScript, { nameFilters as fullFilters } from './overrides/full.js';
-
-// 覆写脚本按节点名称删节点、分组用的正则（两个脚本的都算）：节点前缀不能命中，否则整个机场的节点被误删或误分组
-const NAME_FILTERS = [...liteFilters, ...fullFilters];
+import { toShadowrocket } from './rocket.js';
+import { RESULT_PREFIX, RESULT_TTL_SECONDS, attachTags, markIpv6Entry } from './bestip.js';
+import { nameFilters as NAME_FILTERS, regionRegexes } from './policies/regions.js';
+import { generateMihomoResult } from './renderers/mihomo/index.js';
+import generateSingbox from './renderers/singbox/index.js';
+import { resolveClient, importHash, FORMATS } from './clients/detect.js';
+import engines from '../config/engines.json' with { type: 'json' };
 
 const KEY_PREFIX = 'sub:';
 const FETCH_TIMEOUT_MS = 10000;
@@ -22,11 +22,11 @@ const MAX_SOURCES = 30;
 const REFRESH_WORKFLOW = 'refresh-cache.yml';
 const REFRESH_COOLDOWN_KEY = 'refresh:cooldown';
 const REFRESH_COOLDOWN_SECONDS = 60;
-// 管理页显示「同步上游覆写脚本」的最近一次执行与覆写脚本的最后更新时间；结果在 KV 存 5 分钟，少打 GitHub API
-const SYNC_WORKFLOW = 'sync-scripts.yml';
-const SYNC_STATUS_KEY = 'sync:status';
+// 规则发布与 Worker 版本独立，避免复用原脚本工作流的缓存。
+const SYNC_WORKFLOW = 'sync-rules.yml';
+const SYNC_STATUS_KEY = 'rules:status';
 const SYNC_STATUS_TTL = 300;
-const SYNC_COOLDOWN_KEY = 'sync:cooldown';
+const SYNC_COOLDOWN_KEY = 'rules:cooldown';
 const SYNC_COOLDOWN_SECONDS = 600;
 // 节点前缀：name = 机场名称（自定义 > 自动识别），index = S1、S2…（自定义 > 序号），none = 不加
 const PREFIX_MODES = ['name', 'index', 'none'];
@@ -35,23 +35,14 @@ const MAX_LOOKUP = 50;
 // 每个机场最多手动排除几个节点、节点名称最长几个字
 const MAX_EXCLUDE = 2000;
 const MAX_NODE_NAME = 200;
-// AI 链式代理：勾选的机场节点与整组走链式的地区组，由覆写脚本各复制一份挂上「AI链式代理」组中转（原节点不动），「AI」组默认选它们。
-// 勾选的节点带着 proxy[AI_CHAIN_KEY] 标记、地区组名称放在 config[AI_CHAIN_GROUPS_KEY] 传给覆写脚本
-// （scripts/sync-scripts.mjs 的同名常量），输出的配置不会带着它们
+// 标记仅供公共规划器使用，不得进入输出。
 const AI_CHAIN_KEY = 'myclash-ai-chain';
 const AI_CHAIN_GROUPS_KEY = 'myclash-ai-chain-groups';
-// 可以整组走链式的地区组（覆写脚本里的组名；管理页 CHAIN_REGIONS 同一份）
+// 管理页通过 /sources 获取可选地区及节点归属。
 const AI_CHAIN_REGIONS = ['台湾', '美国', '日本', '新加坡', '香港', '家宽节点'];
-// 这些组在覆写脚本里的正则：管理页显示每组有几个节点（/sources 的 node.regions）。
-// 上游改了组名就取不到，/sources 的 chainRegions 少一组，测试会失败
-const CHAIN_REGION_REGEXES = AI_CHAIN_REGIONS.map((name) => [name, liteRegions.get(name)]).filter(([, re]) => re);
+const CHAIN_REGION_REGEXES = AI_CHAIN_REGIONS.map((name) => [name, regionRegexes.get(name)]).filter(([, re]) => re);
 // 每个机场最多勾几个落地节点
 const MAX_LANDING = 20;
-// /sub/<TOKEN>?script=lite|full：在服务端套用覆写脚本，客户端不用再加脚本覆写；不带参数则不覆写
-const OVERRIDES = {
-  lite: { run: liteScript, label: '精简' },
-  full: { run: fullScript, label: '全量' },
-};
 
 export default {
   async fetch(request, env, ctx) {
@@ -66,15 +57,17 @@ export default {
 async function route(request, env, ctx) {
   const url = new URL(request.url);
   const parts = url.pathname.split('/').filter(Boolean);
+  if (url.pathname === '/script-full.js') return text('全量脚本已停用，请改用 /script.js', 410);
   if (!env.SUB_STORE) return text('这个版本没有绑定 KV（预览版本），请使用正式的 Worker 地址', 503);
 
   if (parts.length === 0) return text('MyClash 订阅合并 Worker 运行中。合并订阅链接：/sub/<TOKEN>\n');
   if (parts[0] === 'sub' && parts.length === 2 && request.method === 'GET') {
-    // 订阅链接直接贴进浏览器网址栏时，跳到管理页自动导入；客户端与管理页的 fetch 不会带这两个标头
+    const client = resolveClient(url.searchParams, request.headers.get('user-agent'));
+    if (!client) return text('订阅格式无效或参数冲突，请使用 format=mihomo、singbox、shadowrocket、raw 或 auto', 400);
     if (request.headers.get('sec-fetch-mode') === 'navigate' && request.headers.get('accept')?.includes('text/html')) {
-      return Response.redirect(`${url.origin}/#${importHash(parts[1], url.searchParams.get('script'))}`, 302);
+      return Response.redirect(`${url.origin}/#${importHash(parts[1], client.requested)}`, 302);
     }
-    return serveSubscription(env, ctx, parts[1], url.origin, url.searchParams.get('script'), request.headers.get('user-agent'));
+    return serveSubscription(env, ctx, parts[1], url.origin, client);
   }
   if (parts[0] === 'api') return api(request, env, ctx, parts.slice(1));
   return json({ error: '找不到' }, 404);
@@ -82,16 +75,8 @@ async function route(request, env, ctx) {
 
 // --- 订阅输出 ---
 
-// 管理页读取的网址片段：#import=<TOKEN>&script=lite（片段不会发给服务器）
-function importHash(token, script) {
-  const params = new URLSearchParams({ import: token });
-  if (Object.hasOwn(OVERRIDES, script ?? '')) params.set('script', script);
-  return params.toString();
-}
-
-async function serveSubscription(env, ctx, token, origin, script, userAgent) {
-  const override = script === null ? null : Object.hasOwn(OVERRIDES, script) ? OVERRIDES[script] : undefined;
-  if (override === undefined) return text('script 参数只能是 lite（精简）或 full（全量），不覆写请去掉这个参数', 400);
+async function serveSubscription(env, ctx, token, origin, { target, requested, retired }) {
+  const override = target === 'mihomo' || target === 'singbox';
   const record = /^[a-f0-9]{32}$/.test(token) ? await env.SUB_STORE.get(KEY_PREFIX + token, 'json') : null;
   if (!record) return text('找不到这个 TOKEN（可能已删除或已更换）', 404);
 
@@ -112,18 +97,23 @@ async function serveSubscription(env, ctx, token, origin, script, userAgent) {
     { rateTag: record.rateTag === true },
   );
   const userinfo = sumUserinfo(ok.map((r) => r.userinfo));
-  // 小火箭不带 ?script= 来拿节点时给它自己的节点链接格式（见 rocket.js）；同一个订阅链接，不用重新导入
-  if (!override && isShadowrocket(userAgent)) {
-    const { body, skipped } = toShadowrocket(config.proxies, userinfo);
-    const headers = {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(record.name)}`,
-      'Cache-Control': 'no-store',
-    };
-    if (userinfo) headers['Subscription-Userinfo'] = userinfo;
-    if (skipped) headers['X-MyClash-Skipped'] = String(skipped);
-    return new Response(body, { headers });
-  }
+  const merged = config.proxies.length;
+  const headers = {
+    'Content-Type': 'text/yaml; charset=utf-8',
+    'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(record.name)}`,
+    'Profile-Update-Interval': '6',
+    'Profile-Web-Page-Url': `${origin}/#${importHash(token, requested)}`,
+    'Cache-Control': 'no-store',
+    'Vary': 'User-Agent, Accept, Sec-Fetch-Mode',
+    'X-MyClash-Format': target,
+    // 统计口径：Source = 合并后的机场节点；Nodes = 实际输出的机场节点（不含内置直连、组与链式复制品）；
+    // Skipped = 目标客户端不支持的协议；Filtered = 规划按名称剔除（信息节点等）
+    'X-MyClash-Source-Nodes': String(merged),
+    'X-MyClash-Nodes': String(merged),
+  };
+  if (retired) headers['X-MyClash-Migration'] = 'script=full retired; use format=mihomo';
+  if (userinfo) headers['Subscription-Userinfo'] = userinfo;
+  if (target === 'shadowrocket') return renderOutput(config, target, headers, [], userinfo);
   const landing = override ? markLanding(ok, config.proxies) : 0;
   const chainGroups = override ? (record.aiChainGroups ?? []) : [];
   if (chainGroups.length) config[AI_CHAIN_GROUPS_KEY] = chainGroups;
@@ -132,23 +122,8 @@ async function serveSubscription(env, ctx, token, origin, script, userAgent) {
   const tagged = bestip ? await attachTags(config.proxies, bestip) : 0;
   // 本机能用 IPv6 连上的节点（每天查到 server 域名有 IPv6 地址的），覆写脚本的「IPv6」组只收这些
   if (bestip) markIpv6Entry(config.proxies, bestip.ipv6Hosts);
-  const merged = config.proxies.length;
-  if (override) {
-    try {
-      config = override.run(config);
-    } catch (err) {
-      // 返回错误让客户端保留上次的配置，不给半成品
-      return text(`套用${override.label}版覆写脚本失败：${err?.message ?? err}`, 502);
-    }
-    // 还没认得标记的旧版覆写脚本会把它原样带出来
-    for (const p of config.proxies ?? []) {
-      delete p[AI_CHAIN_KEY];
-      delete p[BESTIP_KEY];
-      delete p[IPV6_ENTRY_KEY];
-    }
-  }
   const comments = [
-    `MyClash 合并订阅：${record.name}${override ? `，已套用${override.label}版覆写脚本` : ''}`,
+    `MyClash 合并订阅：${record.name}${override ? '，Mihomo 配置' : ''}`,
     `更新时间：${new Date().toISOString()}`,
     ...(tagged ? [`best-ip 实测：${tagged} / ${merged} 个节点按实测标签分组（扫描完成于 ${bestip.finishedAt}）`] : []),
     ...(landing || chainGroups.length
@@ -164,17 +139,56 @@ async function serveSubscription(env, ctx, token, origin, script, userAgent) {
           : `[${r.label}] 失败：${r.error}`,
     ),
   ];
+  return renderOutput(config, target, headers, comments, userinfo);
+}
 
-  const headers = {
-    'Content-Type': 'text/yaml; charset=utf-8',
-    'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(record.name)}`,
-    'Profile-Update-Interval': '6',
-    // 客户端订阅卡片上的「首页」按钮，打开管理页并自动导入这个订阅
-    'Profile-Web-Page-Url': `${origin}/#${importHash(token, script)}`,
-    'Cache-Control': 'no-store',
-  };
-  if (userinfo) headers['Subscription-Userinfo'] = userinfo;
-
+/**
+ * 合并后的订阅 → 目标格式的回应。
+ * headers 由调用者备好通用项；这里补内容类型与节点统计（口径见 X-MyClash-Source-Nodes 处的说明）
+ */
+function renderOutput(config, target, headers, comments, userinfo) {
+  const merged = config.proxies.length;
+  headers['X-MyClash-Format'] = target;
+  headers['X-MyClash-Source-Nodes'] = String(merged);
+  headers['X-MyClash-Nodes'] = String(merged);
+  if (target === 'shadowrocket') {
+    const { body, skipped } = toShadowrocket(config.proxies, userinfo);
+    if (skipped === merged) return text('没有可供 Shadowrocket 使用的节点', 502);
+    headers['Content-Type'] = 'text/plain; charset=utf-8';
+    headers['X-MyClash-Nodes'] = String(merged - skipped);
+    if (skipped) headers['X-MyClash-Skipped'] = String(skipped);
+    return new Response(body, { headers });
+  }
+  if (target === 'mihomo' || target === 'singbox') {
+    try {
+      let nodes;
+      let skipped = 0;
+      let body;
+      // 节点数取规划给出的 sourceNodeCount（过滤、去重后的订阅节点，不含内置直连与链式复制品），不按名称猜
+      if (target === 'singbox') {
+        const result = generateSingbox(config);
+        skipped = result.skipped;
+        nodes = result.sourceNodeCount;
+        body = JSON.stringify(result.config, null, 2);
+        headers['Content-Type'] = 'application/json; charset=utf-8';
+      } else {
+        const result = generateMihomoResult(config);
+        config = result.config;
+        nodes = result.sourceNodeCount;
+      }
+      // 全部被跳过或过滤时不给只剩直连的「成功」配置，让客户端保留上次的
+      if (!nodes) return text(`没有可供 ${target === 'singbox' ? 'sing-box' : 'Mihomo'} 使用的节点（全部不支持或被过滤）`, 502);
+      headers['X-MyClash-Nodes'] = String(nodes);
+      if (skipped) headers['X-MyClash-Skipped'] = String(skipped);
+      const filtered = merged - skipped - nodes;
+      if (filtered > 0) headers['X-MyClash-Filtered'] = String(filtered);
+      if (body !== undefined) return new Response(body, { headers });
+    } catch {
+      // 解析错误可能含节点凭据；不要将异常原文交给客户端。
+      return text('配置生成失败，请检查节点协议、可用节点及链式设置', 502);
+    }
+  }
+  headers['Content-Type'] ??= 'text/yaml; charset=utf-8';
   return new Response(dumpConfig(config, comments), { headers });
 }
 
@@ -346,7 +360,11 @@ class HttpError extends Error {
 
 async function api(request, env, ctx, parts) {
   const { method } = request;
-  if (parts.length === 1 && parts[0] === 'scripts' && method === 'GET') return syncStatus(env);
+  if (parts.length === 1 && parts[0] === 'rules' && method === 'GET') return syncStatus(env);
+  // 管理页的公共选项：新建订阅（还没有 TOKEN）也要能选整组链式的地区；内核版本是生成目标，不代表客户端已验证
+  if (parts.length === 1 && parts[0] === 'meta' && method === 'GET') {
+    return json({ formats: FORMATS, chainRegions: CHAIN_REGION_REGEXES.map(([region]) => region), engines });
+  }
   if (parts[0] !== 'subs') throw new HttpError(404, '找不到');
 
   if (parts.length === 1) {
@@ -390,7 +408,7 @@ async function api(request, env, ctx, parts) {
   }
 
   if (parts.length === 3 && parts[2] === 'refresh' && method === 'POST') return triggerRefresh(env);
-  if (parts.length === 3 && parts[2] === 'sync-scripts' && method === 'POST') return triggerSync(env);
+  if (parts.length === 3 && parts[2] === 'sync-rules' && method === 'POST') return triggerSync(env);
   if (parts.length === 3 && parts[2] === 'sources' && method === 'GET') {
     return sourceDetails(env, ctx, record, new URL(request.url).searchParams.get('refresh') === '1');
   }
@@ -451,7 +469,7 @@ async function triggerSync(env) {
     workflow: SYNC_WORKFLOW,
     cooldownKey: SYNC_COOLDOWN_KEY,
     cooldownSeconds: SYNC_COOLDOWN_SECONDS,
-    what: '同步覆写脚本',
+    what: '更新规则数据',
     busy: '刚同步过，请 10 分钟后再试',
   });
   // 让管理页下次读到新的执行状态
@@ -459,7 +477,7 @@ async function triggerSync(env) {
   return res;
 }
 
-// 「同步上游覆写脚本」最近一次执行，与 rules 分支（覆写脚本与规则集的生成物）最后一次有改动的提交；没设 GITHUB_TOKEN 也能读（公开仓库）
+// 以 manifest 提交为准，不将工作流执行时间当作规则内容更新时间。
 async function syncStatus(env) {
   if (!env.GITHUB_REPO) throw new HttpError(501, '没有设置 GITHUB_REPO');
   const cached = await env.SUB_STORE.get(SYNC_STATUS_KEY, 'json');
@@ -473,7 +491,7 @@ async function syncStatus(env) {
   };
   const [runs, commits] = await Promise.all([
     get(`/actions/workflows/${SYNC_WORKFLOW}/runs?per_page=1`),
-    get('/commits?sha=rules&path=script.js&per_page=1'),
+    get('/commits?sha=rules&path=manifest.json&per_page=1'),
   ]);
   const run = runs.workflow_runs?.[0];
   const commit = commits[0];

@@ -92,7 +92,7 @@ async function classify(token, workerBase, log) {
   const label = `myclash:${token.slice(0, 8)}`;
   const day = new Date().toISOString().slice(0, 10).replaceAll('-', '');
   let result = null;
-  const res = await fetch(`${workerBase}/sub/${token}`, { headers: { 'User-Agent': FETCH_UA }, signal: AbortSignal.timeout(60 * 1000) }).catch(
+  const res = await fetch(`${workerBase}/sub/${token}?format=raw`, { headers: { 'User-Agent': FETCH_UA }, signal: AbortSignal.timeout(60 * 1000) }).catch(
     (err) => ({ ok: false, status: err?.name ?? 'error' }),
   );
   const yamlText = res.ok ? await res.text() : null;

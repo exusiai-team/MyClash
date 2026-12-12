@@ -1,12 +1,12 @@
 // best-ip 实测标签（家宽 / 机房、原生、落地国家、AI 可用性）：GitHub Actions 每天把合并后的订阅交给 best-ip 扫描
-// （scripts/classify.mjs），结果精简后写进 KV 的 res:<TOKEN>；Worker 套用覆写脚本前按节点名称（对不上再按指纹）
-// 把标签挂在 proxy[BESTIP_KEY] 上，覆写脚本据此细化分组（scripts/sync-scripts.mjs 的 addBestIp），输出的配置不会带着它。
+// （scripts/classify.mjs），结果精简后写进 KV 的 res:<TOKEN>；Worker 生成配置前按节点名称（对不上再按指纹）
+// 把标签挂在 proxy[BESTIP_KEY] 上，公共规划据此细化分组（src/core/bestip.js），输出的配置不会带着它。
 // 接口说明见 docs/bestip-interface.md
 export const RESULT_PREFIX = 'res:';
 // 扫描停了（令牌失效、best-ip 下线）就让旧标签自然过期，不一直按几天前的落地分组
 export const RESULT_TTL_SECONDS = 7 * 24 * 3600;
 export const BESTIP_KEY = '_bestip';
-// 本机能用 IPv6 连上的节点（server 的域名有 IPv6 地址）：Worker 打这个标记，覆写脚本据此组「IPv6」组（不带进输出）
+// 本机能用 IPv6 连上的节点（server 的域名有 IPv6 地址）：Worker 打这个标记，公共规划据此组「IPv6」组（不带进输出）
 export const IPV6_ENTRY_KEY = 'myclash-ipv6-entry';
 // 查节点域名有没有 IPv6 地址：阿里 DoH 的 JSON 接口。机场域名常按地区、运营商给不同的地址
 // （实测良心有 8 个节点的域名北京视角有 IPv6、广东电信视角没有），GitHub Actions 又在海外，

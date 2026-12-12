@@ -608,10 +608,10 @@ export function dumpYaml(config) {
  */
 
 /*
- * nameFilters：覆写脚本按节点名称删节点（excludeFilter）、分地区 / 倍率 / 家宽组（allRegionDefinitions）的正则，
- * 由 scripts/build-overrides.mjs 从打包进 Worker 的覆写脚本导出，Worker 传进来。
+ * nameFilters：公共策略按节点名称删节点（excludeFilter）、分地区 / 倍率 / 家宽组的正则，
+ * 由 src/policies/regions.js 导出，Worker 传进来。
  * 机场简称是每个节点名称的一部分：带到会命中的字，整个机场的节点都会被误删或误分组。
- * 这里不抄一份词表，直接拿覆写脚本的正则核对：上游加了新词（拉斯维加斯）不用改这里。
+ * 这里不抄一份词表，直接拿策略里的正则核对：策略加了新词（拉斯维加斯）不用改这里。
  * 简称接上「 | 节点」还命中就不能用（mergeSubscriptions 的节点名称是「前缀 | 原名」）
  */
 const PROBE_SUFFIX = ' | 节点';

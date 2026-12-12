@@ -4,7 +4,7 @@
 
 ```
 机场订阅 ──► Worker 合并（全部是本仓库写的）
-          ──► 覆写脚本（AIsouler/MyClash 原版 + 本仓库的补丁）
+          ──► 公共规划 + 各格式渲染器（策略取自 AIsouler/MyClash 原版脚本，本仓库移植并修改）
           ──► 规则集（bett-rules、Sukka 等第三方数据，客户端自己下载）
 ```
 
@@ -12,11 +12,11 @@
 
 | 标记 | 含义 | 在哪里改 |
 | --- | --- | --- |
-| **上游** | [AIsouler/MyClash](https://github.com/AIsouler/MyClash)（MIT）原版脚本就有，本仓库没动 | 跟着上游每天同步，不用管 |
-| **本仓库** | 本仓库新增或改过 | Worker：`src/`；覆写脚本：`scripts/sync-scripts.mjs` 里括号注明的函数；小火箭：`public/shadowrocket.conf` |
+| **上游** | [AIsouler/MyClash](https://github.com/AIsouler/MyClash)（MIT）原版脚本就有的策略，本仓库照搬到本地代码 | `src/policies/`、`src/core/` |
+| **本仓库** | 本仓库新增或改过 | Worker：`src/`；分组与规则：`src/policies/`、`src/core/`；各格式写法：`src/renderers/` |
 | **数据** | 第三方数据，本仓库只是引用或转换格式 | 见文末「第三方数据」 |
 
-上游改版导致补丁找不到位置时，同步流程直接失败、不推送（见 README「覆写脚本」），所以下表「本仓库」的改动要么全部生效，要么维持上一版。
+不再每天抓上游脚本套补丁：策略直接写在本仓库（`src/policies/` 的数据 + `src/core/planner.js` 的规划），Mihomo、sing-box、小火箭与独立脚本 `/script.js` 共用同一份；上游有值得跟进的改动时手动移植。下表最后一列的补丁函数名是旧版（`scripts/sync-scripts.mjs`）的叫法，留着方便对照 git 历史。
 
 ## 1. Worker：合并订阅（全部是本仓库写的）
 
@@ -30,15 +30,16 @@
 | 倍率标注 | 认得 `2x`、`×1.5`、`2倍` 等写法，统一改成 `前缀 \| 2x \| 原名`，1 倍不标 | `src/parse.js` |
 | 去重 | 除名称外设置完全相同的节点只留第一个，信息节点不参与比较 | `src/parse.js` |
 | 节点筛选 | 全局 / 每个机场的倍率门槛，再逐个排除节点；被排除节点的 `dialer-proxy` 依赖者一并去掉 | `src/parse.js`、`public/index.html` |
-| 服务端覆写 | `?script=lite\|full` 在 Worker 里直接执行覆写脚本，客户端不用再加脚本 | `src/worker.js`、`scripts/build-overrides.mjs` |
-| AI 链式代理（传参） | 订阅记录里存勾选的节点与整组；输出时给节点加 `myclash-ai-chain` 标记、整组放进 `config['myclash-ai-chain-groups']`，脚本读完就删 | `src/worker.js` |
-| best-ip 实测标签（传参） | GitHub Actions 每天交 best-ip 实测，结果精简后存 KV `res:<TOKEN>`；输出时按名称（对不上按指纹）给节点挂 `_bestip`，脚本读完就删 | `scripts/classify.mjs`、`src/bestip.js`、`src/worker.js` |
+| 服务端生成配置 | `?format=mihomo\|singbox\|shadowrocket\|raw\|auto`（旧 `?script=lite\|full` 当作 `mihomo`）；显式参数优先于 User-Agent，不写 `format` 等同 `auto`，冲突返回 400 | `src/worker.js`、`src/clients/detect.js` |
+| AI 链式代理（传参） | 订阅记录里存勾选的节点与整组；输出时给节点加 `myclash-ai-chain` 标记、整组放进 `config['myclash-ai-chain-groups']`，规划读完就删 | `src/worker.js`、`src/core/chain.js` |
+| best-ip 实测标签（传参） | GitHub Actions 每天交 best-ip 实测，结果精简后存 KV `res:<TOKEN>`；输出时按名称（对不上按指纹）给节点挂 `_bestip`，规划读完就删 | `scripts/classify.mjs`、`src/bestip.js`、`src/core/bestip.js` |
 | 自动导入 | 浏览器打开订阅链接或按客户端「首页」跳到管理页并导入 | `src/worker.js`、`public/index.html` |
-| 多种格式 | mihomo / Clash YAML，base64 的 ss / vmess / vless / trojan / hysteria2 | `src/parse.js` |
+| 多种格式 | 输入认得 mihomo / Clash YAML 与 base64 的 ss / vmess / vless / trojan / hysteria2；输出 Mihomo YAML、sing-box JSON（[docs/singbox.md](docs/singbox.md)）、小火箭节点链接、原始订阅 | `src/parse.js`、`src/renderers/` |
+| 节点统计 | 回应标头分开给来源节点、实际输出节点（不含直连与链式复制品）、协议不支持与名称过滤的数量；输出 0 个节点时报错 | `src/worker.js` |
 | 精简 YAML 输出 | 自带 `dumpYaml`，比 js-yaml 快 4～6 倍，不超过免费方案 10 ms CPU | `src/parse.js` |
 | 保留机场 DNS | 合并结果保留各机场的 `dns` / `hosts`，交给脚本挑出节点域名要用的私有 DNS（见 3.1） | `src/parse.js` |
 
-## 2. 覆写脚本：策略组与节点
+## 2. 策略组与节点（公共规划）
 
 ### 2.1 上游原有
 
@@ -49,12 +50,12 @@
 | 倍率组 | 低倍率节点、高倍率节点（按名称里的倍率字样） |
 | 家宽节点组 | 名称含家宽、住宅、原生 IP、ISP 等 |
 | 其他节点组 | 不属于任何地区的节点 |
-| 基础组 | 手动选择、自动选择（全量版另有负载均衡） |
-| 分流组 | 精简版：Google、AI、Telegram、Steam、AdBlock；全量版另有 FCM、YouTube、GitHub、Microsoft、Apple、TikTok、Twitter、Meta、Line、Netflix、Emby、PikPak、Spotify、Crypto、PayPal、Patreon、EHentai（本仓库改动后精简版见下表） |
+| 基础组 | 手动选择、自动选择 |
+| 分流组 | 原版精简脚本：Google、AI、Telegram、Steam、AdBlock（原版全量脚本另有 FCM、YouTube、Netflix 等十几个，本仓库已不提供；本仓库改动后见下表） |
 | 默认代理 / 漏网之鱼 / GLOBAL | 未命中分流规则的海外流量走「默认代理」，最后兜底走「漏网之鱼」 |
 | 直连组 | 双栈、IPv4优先、IPv6优先、仅IPv4、仅IPv6 五个 direct 节点 |
-| 开关 | 极简国内外分流模式、屏蔽代理 QUIC、代理 IPv4 / IPv6 优先、过滤高 / 低倍率、过滤非地区节点、自定义节点、链式代理（自定义节点当落地）等，见脚本开头 `ruleOptionsEnable`（服务端覆写用默认值） |
-| 其他设置 | `mixed-port: 7890`、`unified-delay`、`tcp-concurrent`、`find-process-mode: strict`、`store-selected`、`store-fake-ip`、NTP（阿里云）、TUN（`stack: mips`、`auto-route`、`strict-route`、`auto-redirect`、劫持 53 端口）、zashboard 面板 |
+| 开关 | 原版脚本开头的 `ruleOptionsEnable`（极简模式、过滤倍率、自定义节点等）没有移植，输出固定为默认值对应的配置；屏蔽代理 QUIC 固定打开 |
+| 其他设置 | Mihomo：`mixed-port: 7890`（监听所有地址，`lan-allowed-ips` 只接受回环、私网、链路本地来源，`src/policies/lan.js`）、TCP 保活（`keep-alive-idle: 300`、`keep-alive-interval: 60`）、`unified-delay`、`tcp-concurrent`、`find-process-mode: strict`、`store-selected`、`store-fake-ip`、NTP（阿里云）、TUN（`stack: mips`、`congestion-controller: bbr3`（只对 mips 栈生效）、`auto-route`、`strict-route`、`auto-redirect`、劫持 53 端口）、zashboard 面板（`src/renderers/mihomo/index.js`）。sing-box 的对应设置见 [docs/singbox.md](docs/singbox.md) |
 
 ### 2.2 本仓库的改动
 
@@ -67,9 +68,9 @@
 | HuggingFace | 在「AI」组里 | 用 bett-rules `huggingface` 规则集抢先分到「默认代理」 | `patchScript` |
 | AI 默认选择 | 美国 | 台湾，没有台湾节点选美国 | `patchScript` |
 | 分流组「直连」 | 只有 Apple、Steam 等少数几个 | AdBlock 以外全部都有 | `directForAllServices` |
-| 精简版 Apple 组 | 只有全量版有 | 精简版也有 | `addAppleGroup` |
-| 精简版 Telegram、Steam 组 | 有 | 去掉（连同开关），流量按其余规则走 | `removeGroups` |
-| NovelAI 组 | 在「AI」组里（category-ai-!cn） | 精简版、全量版都新增「NovelAI」分流组，排在「AI」前面；域名每次同步时从 bett-rules 的 `category-ai-!cn.list` 挑出（bett-rules 没有单独的 novelai 规则集），图标 `public/icons/NovelAI.svg` | `addNovelAiGroup` |
+| Apple 组 | 只有全量版有 | 也有 | `addAppleGroup` |
+| Telegram、Steam 组 | 有 | 去掉，流量按其余规则走 | `removeGroups` |
+| NovelAI 组 | 在「AI」组里（category-ai-!cn） | 新增「NovelAI」分流组，排在「AI」前面；域名取自 bett-rules 的 `category-ai-!cn.list`（bett-rules 没有单独的 novelai 规则集），图标 `public/icons/NovelAI.svg` | `addNovelAiGroup` |
 | IPv6 节点组 | 无 | 只看入口：收本机能用 IPv6 连上（server 是 IPv6 地址，或每天从各运营商视角查到域名都有 IPv6 地址）的节点，落地有没有 IPv6 不管；组里的节点设 `ip-version: ipv6`（只用 IPv6 连）。附自动选择组，图标 `public/icons/IPv6.svg` | `addIpv6Group` |
 | 默认选自动选择 | 地区组默认选第一个节点，默认代理默认选第一个地区 | 地区组默认「<地区>-自动选择」，默认代理默认全局「自动选择」 | `defaultToAuto` |
 | 自动选择组排除 | 只排除 DIRECT | 另排除 HTTP / SOCKS5、高倍率与「勿跑大流量」节点；排除后为空的组不排除 | `excludeFromAutoGroups` |
@@ -78,18 +79,20 @@
 | 日志级别 | info | warning | `reduceMemory` |
 | 本机代理核心直连 | 无 | xray / sing-box 进程最先直连 | `reduceMemory` |
 | sniffer | 关闭 | 开启，嗅探 HTTP / TLS / QUIC，用域名匹配规则并按域名重新解析目标地址（HTTP 只匹配不改地址）；不嗅探局域网与保留地址，跳过向日葵、小米设备 | `addSniffer` |
-| TUN UDP NAT | 默认（端点相关） | `endpoint-independent-nat: true`，游戏、P2P、语音的 NAT 类型更好 | `addEndpointIndependentNat` |
+| TUN UDP NAT | 不写 | 也不写：mihomo v1.19.10 起（sing-tun 6649386）各协议栈的 UDP 总是端点无关 NAT，`endpoint-independent-nat` 只声明、不读取，游戏、P2P、语音的 NAT 类型由内核保证 | `addEndpointIndependentNat`（已删） |
 | 屏蔽代理 QUIC | 默认关闭 | 打开：非国内目标的 UDP 443 拒绝，浏览器马上退回 TCP。Helium 实测（新加坡 Trojan 节点）允许时 h3 一次没连上，Google 首字节 572–1294 ms → 586–621 ms，YouTube 首页 DOMContentLoaded 平均 2.01 s → 1.77 s | `blockProxyQuic` |
 | 测速状态码 | 任何状态码都算通 | 测速网址是 `generate_204` 的组要求回 204，劫持页、认证页回的 200 不算通 | `addExpected204` |
 | 广告规则 | category-ads，排在所有规则最前面 | Sukka Reject Base（域名转 mrs + 关键词 / 通配 / IP 的 classical 规则集）与 Sukka 的 PCDN 清单，排在「私有网络直连」之后、国内直连之前 | `useSukkaReject`、`adBlockAfterPrivate` |
 | 国内域名兜底直连 | 只有 `geolocation-cn` 直连，B 站、腾讯、阿里、京东、字节等域名缺失（上游转换丢了 v2fly `include:xxx @-!cn` 的子列表，见 [meta-rules-dat#180](https://github.com/MetaCubeX/meta-rules-dat/issues/180)），浏览器安全 DNS 解析到海外 CDN 时落到「漏网之鱼」 | `geolocation-!cn` 之后加 `RULE-SET,cn,直连` | `addCnDirect` |
+| 零散规则的写法 | 逐条写 `PROCESS-NAME`、`DOMAIN`、`DOMAIN-SUFFIX` | Mihomo：相邻、同目标的零散规则（两条以上）收成 `type: inline` 规则集，rules 里只留一条 `RULE-SET`（`process-直连`、`domain-直连`、`domain-AI`，规则 35 条 → 28 条）；sing-box：相邻、同动作的规则合成一条（34 条 → 19 条，见 [docs/singbox.md](docs/singbox.md)）。命中结果不变 | `inlineRuleRuns`、`mergeAdjacentRules` |
+| 规则集下载 | 不写 `proxy`，下载按路由规则走 | 本仓库 `rules` 分支的规则集（国内镜像）写 `proxy: DIRECT`，冷启动不再经「漏网之鱼」绕境外节点；bett-rules 的照旧。sing-box 的规则集全部经 `http_clients` 直连下载 | `withDirectMirror` |
 | DNS 引导 | 见第 3 节 | 见第 3 节 | `useDohBootstrap` |
 
 ## 3. DNS
 
 ### 3.1 现在输出的设置
 
-机场的 `dns` 里没有节点专用 DNS 时，`?script=lite|full` 输出的 `dns` 与 `hosts` 就是下面这样（精简版、全量版相同）；行尾注释是来源：
+机场的 `dns` 里没有节点专用 DNS 时，Mihomo 配置输出的 `dns` 与 `hosts` 就是下面这样（`src/renderers/mihomo/dns.js`）；行尾注释是来源。sing-box 没有 `nameserver-policy` 这套写法，改用 DNS 规则实现同样的分流，见 [docs/singbox.md](docs/singbox.md)：
 
 ```yaml
 dns:
@@ -101,10 +104,12 @@ dns:
   enhanced-mode: fake-ip             # 上游
   fake-ip-range: 198.18.0.1/15       # 上游
   fake-ip-range6: 2001:2::1/48       # 上游
+  fake-ip-filter-mode: rule          # 本仓库：规则模式（mihomo v1.19.19 起），命中结果同上游黑名单
   fake-ip-filter:                    # 上游：这些域名回真 IP
-    - rule-set:private
-    - rule-set:fakeip_filter
-    - rule-set:cn
+    - RULE-SET,private,real-ip
+    - RULE-SET,fakeip_filter,real-ip
+    - RULE-SET,cn,real-ip
+    - MATCH,fake-ip
   default-nameserver:                # 本仓库（原版：114 明文 + 阿里 DoT + 腾讯 DoH）
     - https://223.5.5.5/dns-query#DIRECT
     - https://1.12.12.12/dns-query#DIRECT
@@ -112,16 +117,16 @@ dns:
     - https://223.5.5.5/dns-query#DIRECT
     - https://1.12.12.12/dns-query#DIRECT
   nameserver:                        # 上游
-    - https://cloudflare-dns.com/dns-query#默认代理
+    - 1.1.1.1#默认代理
     - https://dns.google/dns-query#默认代理
   nameserver-policy:                 # 上游
+    '*': system                      # 单标签名（如内网主机名）
     rule-set:private: system
-    rule-set:douyin: [180.184.1.1, 180.184.2.2]
+    rule-set:douyin: [180.184.1.1#DIRECT, 180.184.2.2#DIRECT]
     rule-set:cn: [223.5.5.5#DIRECT, 119.29.29.29#DIRECT]
   direct-nameserver: [223.5.5.5#DIRECT, 119.29.29.29#DIRECT]   # 上游
   direct-nameserver-follow-policy: true                         # 上游
 hosts:                               # 上游；本仓库删掉了用不到的 doh.pub
-  cloudflare-dns.com: [1.1.1.1, 1.0.0.1]
   dns.google: [8.8.8.8, 8.8.4.4]
   services.googleapis.cn: services.googleapis.com   # Google Play 下载
   +.mcdn.bilivideo.com: [0.0.0.0]                   # 以下 4 条屏蔽 B 站 PCDN
@@ -132,21 +137,21 @@ hosts:                               # 上游；本仓库删掉了用不到的 d
 
 机场订阅自带 DNS 时，上游还会多做两件事（Worker 合并时保留了机场的 `dns` / `hosts`，所以拿得到）：
 
-- `proxy-server-nameserver-policy`：从机场 `dns` 里挑出解析节点域名用的私有 DNS（阿里、腾讯、Google 等公共 DNS 不算），只用在节点域名上；机场 `fake-ip-filter` 里跟节点域名有关的条目并进 `fake-ip-filter`
+- `proxy-server-nameserver-policy`：从机场 `dns` 里挑出解析节点域名用的私有 DNS（阿里、腾讯、Google 等公共 DNS 不算），只用在节点域名上；机场 `fake-ip-filter` 里跟节点域名有关的条目原样放进 domain 行为的 inline 规则集 `fakeip-filter-nodes`，在 `fake-ip-filter` 里按 `real-ip` 引用（排在 `MATCH,fake-ip` 前面）
 - 机场 DNS 是本机监听的写法时，直接按机场 `hosts` 改写节点 server
 
 ### 3.2 每种查询用哪个 DNS
 
 | 查询 | 用哪个 | 经过 |
 | --- | --- | --- |
-| 私有域名（`rule-set:private`） | 系统 DNS | 直连 |
+| 单标签名（如内网主机名）、私有域名（`rule-set:private`） | 系统 DNS | 直连 |
 | 国内域名（`rule-set:cn`，约 10.7 万条），系统查到就回真 IP | 阿里 `223.5.5.5`、腾讯 `119.29.29.29`（UDP） | 直连 |
 | 抖音 | 火山引擎 `180.184.1.1`、`180.184.2.2` | 直连 |
 | 其他域名，系统来查 | 不查，直接回假 IP；连接按域名走规则，走代理时由节点那边解析 | — |
-| 其他域名，规则走到 IP 规则还没命中（见第 5 节） | Cloudflare、Google DoH | 经「默认代理」 |
+| 其他域名，规则走到 IP 规则还没命中（见第 5 节） | Cloudflare `1.1.1.1`、Google DoH | 经「默认代理」 |
 | 规则判为直连的连接，要拿真实 IP | 跟 `nameserver-policy` 一样（`direct-nameserver-follow-policy`），没命中就用阿里、腾讯 UDP | 直连 |
 | 节点的服务器域名 | 机场的私有 DNS（有的话），否则阿里、腾讯 DoH | 直连 |
-| DNS 服务器本身的域名（`cloudflare-dns.com`、`dns.google`） | 先查 `hosts`（写死了 IP）；查不到才用 `default-nameserver` | 直连 |
+| DNS 服务器本身的域名（`dns.google`） | 先查 `hosts`（写死了 IP）；查不到才用 `default-nameserver` | 直连 |
 | 浏览器安全 DNS、App 自带 DoH、直接连 IP | sniffer 从 TLS / HTTP / QUIC 里取出域名再走规则，目标地址按域名重新解析（同上面几行），不用浏览器查到的 IP | 按规则 |
 
 ### 3.3 本仓库改了什么、为什么
@@ -159,7 +164,7 @@ hosts:                               # 上游；本仓库删掉了用不到的 d
 
 ## 4. 规则集
 
-除 `sukka-reject-classical` 外都是 `format: mrs`；全部 `interval: 86400`（每天更新），客户端经 `cdn.jsdmirror.com` 下载（规则里先直连这个域名，避免鸡生蛋）。大小为 2026-11 的约值。
+Mihomo 配置里的远程规则集除 `sukka-reject-classical`（text）外都是 `format: mrs`，全部 `interval: 86400`（每天更新）：全部经本仓库 `rules` 分支的国内镜像 `cdn.jsdmirror.com` 下载，写 `proxy: DIRECT` 直连（bett-rules 的 mrs 由规则快照原样镜像成 `rules/<规则源 ID>.mrs`，渲染器改写下载地址；首次启动不依赖节点）。表末的 inline 规则集由渲染器生成，内容直接写在配置里，不用下载。大小为 2026-11 的约值。sing-box 配置里每个规则集都换成 `rules` 分支上的 `singbox/<规则源 ID>.srs`（由同一份 mrs 解码后转换，见 README「规则发布」）。
 
 | 规则集 | 内容 | 用途 | 来源 |
 | --- | --- | --- | --- |
@@ -173,9 +178,11 @@ hosts:                               # 上游；本仓库删掉了用不到的 d
 | `douyin` | 抖音 | DNS 走火山引擎 | 上游（数据：bett-rules） |
 | 各分流组的 geosite / geoip | Google、AI、Telegram… | 对应分流组 | 上游（数据：bett-rules） |
 | `huggingface` | HuggingFace | 默认代理（抢在 AI 前面） | **本仓库**（数据：bett-rules） |
-| NovelAI 规则（非规则集） | `category-ai-!cn.list` 里 NovelAI 的域名（目前是 `+.novelai.net`），写成 `DOMAIN-SUFFIX` 规则 | NovelAI（抢在 AI 前面） | **本仓库**同步时生成（数据：bett-rules） |
-| `sukka-reject` | Sukka Reject Base 的域名集 `domainset/reject`，加上 `non_ip/reject` 与 `non_ip/reject-no-drop`（PCDN）里的 DOMAIN / DOMAIN-SUFFIX，约 14.8 万条；转成 mrs 约 1.4 MB | AdBlock（默认 REJECT） | **本仓库**每天用 mihomo 转换，放 `rules` 分支（数据：Sukka） |
-| `sukka-reject-classical` | 同上两份 non_ip 清单里 mrs 放不下的：约 146 条关键词（`adserver`、`umeng`、`admob`…）、22 条通配（`ads-*.tiktok.com`）、51 条 IP 段；classical 文本，约 7 KB | AdBlock，规则带 `no-resolve` | **本仓库**每天生成，放 `rules` 分支（数据：Sukka） |
+| NovelAI 规则（非规则集） | `category-ai-!cn.list` 里 NovelAI 的域名（目前是 `+.novelai.net`），写成 `DOMAIN-SUFFIX` 规则 | NovelAI（抢在 AI 前面） | **本仓库**写在 `src/policies/services.js`（数据：bett-rules） |
+| `sukka-reject` | Sukka Reject Base 的域名集 `domainset/reject`，加上 `non_ip/reject` 与 `non_ip/reject-no-drop`（PCDN）里的 DOMAIN / DOMAIN-SUFFIX，约 14.8 万条；转成 mrs 约 1.4 MB | AdBlock（默认 REJECT） | **本仓库**每天由「发布规则快照」用 mihomo 转换，放 `rules` 分支（数据：Sukka） |
+| `sukka-reject-classical` | 同上两份 non_ip 清单里 mrs 放不下的：约 146 条关键词（`adserver`、`umeng`、`admob`…）、22 条通配（`ads-*.tiktok.com`）、51 条 IP 段；classical 文本，约 7 KB | AdBlock，规则带 `no-resolve` | **本仓库**每天由「发布规则快照」生成，放 `rules` 分支（数据：Sukka） |
+| `process-直连`、`domain-直连`、`domain-AI`（inline，只在 Mihomo） | 规划里相邻、同目标的零散规则：xray / sing-box 进程 4 条；`fsend.cn` 等 3 个直连域名；`cdn.usefathom.com`、`intercom.io` 等 3 个 AI 域名 | 直连 / AI | **本仓库**：渲染时由 `inlineRuleRuns` 生成，原来的规则逐条写（上游） |
+| `fakeip-filter-nodes`（inline，只在 Mihomo） | 机场 `fake-ip-filter` 里跟节点域名有关的条目，原样照抄；机场没有这类条目时不生成 | DNS：`fake-ip-filter` 里回真 IP | 上游；**本仓库**改成 inline 规则集 |
 
 原版的 `category-ads`（约 15 KB）被换掉，不再下载。
 
@@ -194,42 +201,43 @@ Sukka 也拦部分 AI 与 Google 的遥测域名（如 `statsig.anthropic.com`�
 从上到下匹配，括号是来源：
 
 1. xray / sing-box 进程 → 直连（本仓库）
-2. `cdn.jsdmirror.com` → 直连（上游）
-3. `private` → 直连（上游）
-4. `sukka-reject`、`sukka-reject-classical`（`no-resolve`）→ AdBlock（本仓库：换了规则集，也从分流规则搬到这里）
-5. `geolocation-cn`、`games_cn`、`synology`、`apple_cn`、`microsoft_cn` 与几个固定域名 → 直连（上游）
-6. 屏蔽代理 QUIC：非国内目标的 UDP 443 → REJECT（上游规则，默认关闭，本仓库打开）
-7. `huggingface` → 默认代理（本仓库）
-8. 各分流组域名规则（上游）
-9. `geolocation-!cn` → 默认代理（上游）
-10. `cn` → 直连（本仓库）
-11. `cn_ip`、`private_ip` → 直连（上游）
-12. 各分流组 IP 规则（上游）
-13. `MATCH` → 漏网之鱼（上游；极简模式为默认代理）
+2. `private` → 直连（上游）
+3. `sukka-reject`、`sukka-reject-classical`（`no-resolve`）→ AdBlock（本仓库：换了规则集，也从分流规则搬到这里）
+4. `geolocation-cn`、`games_cn`、`games_download_cn`、`synology`、`nvidia_cn`、`apple_cn`、`microsoft_cn` 与几个固定域名 → 直连（上游）
+5. 屏蔽代理 QUIC：非国内目标的 UDP 443 → REJECT（上游规则，默认关闭，本仓库打开）
+6. `huggingface` → 默认代理（本仓库）
+7. 各分流组域名规则（上游）
+8. `geolocation-!cn` → 默认代理（上游）
+9. `cn` → 直连（本仓库）
+10. `cn_ip`、`private_ip` → 直连（上游）
+11. 各分流组 IP 规则（上游）
+12. `MATCH` → 漏网之鱼（上游）
 
-第 11 条起是 IP 规则：域名走到这里还没命中，mihomo 会先解析出 IP。`cn` 里的域名经阿里、腾讯解析，很快；两张表都没有的域名经「默认代理」查 Cloudflare / Google DoH，第一次访问会慢一点，之后有缓存。
+顺序定义在 `src/policies/rules.js` 的 `orderRules`，Mihomo、sing-box 共用。渲染时相邻、同目标的规则会合并，顺序与命中结果不变：Mihomo 把第 1 条的进程、第 4 条的固定域名、第 7 条里 AI 的几个域名各收成一个 inline 规则集（见第 4 节表末）；sing-box 把相邻、同动作的规则合成一条（见 [docs/singbox.md](docs/singbox.md)）。
+
+第 10 条起是 IP 规则：域名走到这里还没命中，mihomo 会先解析出 IP（sing-box 在同一位置插入 `resolve` 动作）。`cn` 里的域名经阿里、腾讯解析，很快；两张表都没有的域名经「默认代理」查 Cloudflare（`1.1.1.1`）/ Google DoH，第一次访问会慢一点，之后有缓存。
 
 ## 6. iPhone 小火箭（本仓库）
 
-节点：小火箭（User-Agent 含 `Shadowrocket`）不带 `?script=` 拿 `/sub/<TOKEN>` 时，Worker 把合并后的节点转成小火箭自己的节点链接（`src/rocket.js`，写法照 Xboard，不加 `tfo=1`），不给 mihomo YAML。
+节点：`/sub/<TOKEN>?format=shadowrocket`，或小火箭（User-Agent 含 `Shadowrocket`）不带参数拿 `/sub/<TOKEN>` 时，Worker 把合并后的节点转成小火箭自己的节点链接（`src/rocket.js`，写法照 Xboard，不加 `tfo=1`），不给 mihomo YAML。
 
-`public/shadowrocket.conf` 手写，对标精简版，不跟上游同步：地区组两层（默认「<地区>-自动选择」，可改选「<地区>-节点」手选；正则组不混写手写策略，小火箭混写会丢掉手写项）、Google、AI、Apple、AdBlock、漏网之鱼，测速网址同精简版；AI 默认台湾，没有台湾节点时手动改选美国（不用 fallback 组套分组）。DNS 用阿里、腾讯 DoH，系统 DNS 兜底。AI 规则排在 Google 前（防 Gemini 被 Google 规则抢走），Apple 默认走代理；`ipv6 = false`（排除路由只写得了 IPv4，局域网 IPv6 组播才不进隧道）、`udp-policy-not-supported-behaviour = REJECT`（对应精简版拒绝走代理的 QUIC）。规则集用 blackmatrix7 的 Shadowrocket `.list`（小火箭读不了 mrs），国内直连加 China 规则与域名集，没有 HuggingFace 分流、不做 AI 链式代理。
+`/shadowrocket.conf` 由 `src/renderers/shadowrocket/` 从公共策略生成（地区正则、测速网址、组的顺序与 Mihomo 配置相同）：地区组两层（默认「<地区>-自动选择」，可改选「<地区>-节点」手选；正则组不混写手写策略，小火箭混写会丢掉手写项）、Google、AI、Apple、AdBlock（`REJECT` / `DIRECT`）、漏网之鱼；AI 默认台湾，没有台湾节点时手动改选美国（不用 fallback 组套分组）。DNS 用阿里、腾讯 DoH，系统 DNS 兜底。AI 规则排在 Google 前（防 Gemini 被 Google 规则抢走），Apple 默认走代理；`ipv6 = false`（排除路由只写得了 IPv4，局域网 IPv6 组播才不进隧道）、`udp-policy-not-supported-behaviour = REJECT`（对应 Mihomo 配置拒绝走代理的 QUIC）。规则集用 blackmatrix7 的 Shadowrocket `.list`（小火箭读不了 mrs），国内直连加 China 规则与域名集，没有 HuggingFace、NovelAI 分流，不做 AI 链式代理。
 
 ## 7. 自动化（本仓库）
 
 | 流程 | 内容 |
 | --- | --- |
-| 同步上游覆写脚本（每天 UTC+8 04:00） | 抓上游两个脚本套补丁、转换 Sukka 规则集，测试通过才强制推到 `rules` 孤儿分支；脚本有变化时调 Deploy Hook 重新部署 |
+| 发布规则快照（每天 UTC+8 04:30） | 构建 Sukka 规则集与每个规则源的 sing-box `.srs`，内核回读、跟上一版比数量，通过才推到 `rules` 分支；上一版存 `rules-previous`，可手动 restore 回滚（见 README「规则发布」） |
 | 代抓订阅缓存（每 24 小时） | 非 Cloudflare IP 代抓机场订阅写进 KV |
 | best-ip 实测节点（每天 UTC+8 03:47） | 每个合并订阅交 best-ip 实测落地标签，写进 KV `res:<TOKEN>` |
-| 测试 | PR 与 `main` 有更新时跑单元测试与 `wrangler deploy --dry-run` |
+| 测试 | PR 与 `main` 有更新时跑 `npm run check`（单元测试与 `wrangler deploy --dry-run`） |
 | 依赖更新 | Dependabot 每月合成一个 PR，测试通过自动合并 |
 
 ## 第三方数据
 
 | 来源 | 用在哪里 | 许可 |
 | --- | --- | --- |
-| [AIsouler/MyClash](https://github.com/AIsouler/MyClash) | 覆写脚本本体、图标 | MIT（`licenses/AIsouler-MyClash.txt`） |
+| [AIsouler/MyClash](https://github.com/AIsouler/MyClash) | 分组与规则策略的来源、图标 | MIT（`licenses/AIsouler-MyClash.txt`） |
 | [appshubcc/bett-rules](https://github.com/appshubcc/bett-rules) | Sukka 以外的全部 mrs 规则集 | 见原仓库 |
 | [Bettbox](https://github.com/appshubcc/Bettbox) | 分流组测速网址（服务检测） | 见原仓库 |
 | [SukkaW/Surge](https://github.com/SukkaW/Surge)（ruleset.skk.moe） | `sukka-reject` 广告、跟踪、小米反诈域名 | AGPL-3.0（数据） |

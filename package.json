@@ -7,13 +7,21 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "pretest": "node scripts/build-overrides.mjs",
-    "test": "node --test \"test/*.test.mjs\""
+    "build:standalone": "node scripts/build-standalone.mjs",
+    "preview:local": "node scripts/local-preview.mjs",
+    "build:rules": "node scripts/build-rules.mjs",
+    "verify:rules": "node scripts/verify-rules.mjs",
+    "verify:worker": "wrangler deploy --dry-run --outdir dist",
+    "verify:config": "node scripts/verify-config.mjs",
+    "pretest": "npm run build:standalone",
+    "test": "node --test \"test/*.test.mjs\"",
+    "check": "npm test && npm run verify:worker"
   },
   "dependencies": {
     "js-yaml": "^5.5.0"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "wrangler": "^4.169.0"
   }
 }
