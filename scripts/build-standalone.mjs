@@ -1,7 +1,7 @@
 // 本地离线生成客户端文件（不下载任何东西、不执行远程代码）：
 //   public/script.js         Mihomo 覆写脚本：esbuild 把 src/standalone/mihomo.js 打包成单文件，带 MIT 许可声明，全局可调用 main(config)
 //   public/shadowrocket.conf 小火箭分流配置：src/renderers/shadowrocket/ 生成
-// wrangler deploy / dev 的 build 与 npm test 前都会执行；两个产物不进 git（.gitignore）。
+// wrangler deploy / dev 的 build 与 pnpm test 前都会执行；两个产物不进 git（.gitignore）。
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';

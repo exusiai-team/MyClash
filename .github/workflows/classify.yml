@@ -20,11 +20,12 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: latest
-          cache: npm
-      - run: npm ci --omit=dev --no-audit --no-fund
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --prod
       - run: node scripts/classify.mjs
         env:
           BESTIP_SERVICE_TOKEN: ${{ secrets.BESTIP_SERVICE_TOKEN }}
