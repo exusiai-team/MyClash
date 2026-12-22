@@ -75,7 +75,7 @@ jobs:
       - id: verify
         run: node scripts/verify-rules.mjs rules-new --previous rules-old ${{ inputs.allow_drop && '--allow-drop' || '' }}
       # 每次构建的快照都留一份，30 天内可下载核对
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rules-snapshot-${{ github.run_id }}
           path: rules-new
