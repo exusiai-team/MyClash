@@ -5,7 +5,7 @@ export const CACHE_PREFIX = 'cache:';
 export const CACHE_TTL_SECONDS = 3 * 24 * 3600;
 
 /** KV 键名用订阅链接的 SHA-256，不把链接本身写进键名 */
-export async function cacheKey(url) {
+export async function cacheKey(url, prefix = CACHE_PREFIX) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(url));
-  return CACHE_PREFIX + Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  return prefix + Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
