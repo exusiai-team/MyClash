@@ -1,5 +1,6 @@
 import { parseSubscription, mergeSubscriptions, filterProxies, extractRate, sumUserinfo, parseUserinfo, isExpired, isExhausted, dumpConfig, detectAirportName, nameConflicts, safePrefix } from './parse.js';
 import { cacheKey, CACHE_TTL_SECONDS } from './cache.js';
+import { retainNodes, retainedNodes } from './retention.js';
 import { toShadowrocket } from './rocket.js';
 import { RESULT_PREFIX, RESULT_TTL_SECONDS, attachTags, markIpv6Entry } from './bestip.js';
 import { nameFilters as NAME_FILTERS, regionRegexes } from './policies/regions.js';
@@ -43,6 +44,9 @@ const AI_CHAIN_REGIONS = ['台湾', '美国', '日本', '新加坡', '香港', '
 const CHAIN_REGION_REGEXES = AI_CHAIN_REGIONS.map((name) => [name, regionRegexes.get(name)]).filter(([, re]) => re);
 // 每个机场最多勾几个落地节点
 const MAX_LANDING = 20;
+// 节点留存每次请求最多检测几个；免费方案一次请求 50 个子请求，抓机场也算在里面
+const MAX_PROBES = 30;
+const PROBE_SUBREQUESTS = 48;
 
 export default {
   async fetch(request, env, ctx) {
@@ -82,6 +86,7 @@ async function serveSubscription(env, ctx, token, origin, { target, requested, r
 
   const mode = record.prefixMode ?? 'index';
   const results = await Promise.all(record.sources.map((source, i) => fetchSource(env, ctx, source, i, mode, sourceRate(source, record))));
+  await addRetained(env, ctx, record, results);
   numberDuplicatePrefixes(results);
   const ok = results.filter((r) => r.parsed && r.parsed.proxies.length > 0);
   if (ok.length === 0) {
@@ -134,7 +139,7 @@ async function serveSubscription(env, ctx, token, origin, { target, requested, r
         ? `[${r.label}] 已屏蔽：${r.blocked}` +
           (r.cachedAt ? `（直连失败：${r.directError}，依 ${cacheAge(r.cachedAt)}的缓存判断）` : '')
         : r.parsed
-          ? `[${r.label}] ${r.parsed.proxies.length} 个节点${r.excluded ? `（已排除 ${r.excluded} 个）` : ''}${r.parsed.skipped ? `（${r.parsed.skipped} 个无法解析已略过）` : ''}${r.parsed.duplicates ? `（${r.parsed.duplicates} 个重复已去掉）` : ''}` +
+          ? `[${r.label}] ${r.parsed.proxies.length} 个节点${retentionNote(r.retention)}${r.excluded ? `（已排除 ${r.excluded} 个）` : ''}${r.parsed.skipped ? `（${r.parsed.skipped} 个无法解析已略过）` : ''}${r.parsed.duplicates ? `（${r.parsed.duplicates} 个重复已去掉）` : ''}` +
             (r.cachedAt ? `（直连失败：${r.directError}，使用 ${cacheAge(r.cachedAt)}的缓存）` : '')
           : `[${r.label}] 失败：${r.error}`,
     ),
@@ -213,6 +218,33 @@ function markLanding(results, merged) {
   return count;
 }
 
+// 开了节点留存的机场：把检测通过的旧节点接在现在的节点后面，同样受节点筛选约束
+async function addRetained(env, ctx, record, results) {
+  const wanted = record.sources.flatMap((source, i) => (source.retain && results[i].current ? [{ source, result: results[i] }] : []));
+  if (!wanted.length) return;
+  const found = await retainNodes(
+    env,
+    wanted.map(({ source, result }) => ({ url: source.url, current: result.current, fetchedAt: result.fetchedAt })),
+    Math.min(MAX_PROBES, PROBE_SUBREQUESTS - record.sources.length),
+    (promise) => background(ctx, promise),
+  );
+  wanted.forEach(({ source, result }, i) => {
+    const { healthy, quarantined, error } = found[i];
+    if (error) {
+      result.retention = { error };
+      return;
+    }
+    const { proxies } = filterProxies(healthy, { exclude: source.exclude, excludeRate: sourceRate(source, record) });
+    result.parsed = { ...result.parsed, proxies: [...result.parsed.proxies, ...proxies] };
+    result.retention = { healthy: proxies.length, quarantined };
+  });
+}
+
+function retentionNote(retention) {
+  if (!retention) return '';
+  return retention.error ? `（节点留存失败：${retention.error}）` : `（含留存 ${retention.healthy} 个，隔离 ${retention.quarantined} 个）`;
+}
+
 // 同一家机场有两份订阅时简称会一样，第二份起加序号（良心云、良心云2），免得节点名称分不出来
 function numberDuplicatePrefixes(results) {
   const seen = new Map();
@@ -248,9 +280,8 @@ async function fetchSource(env, ctx, source, index, mode, excludeRate) {
   if (all.proxies.length === 0) return { label, prefix, parsed: all, error: '没有可用节点' };
   const { proxies, excluded } = filterProxies(all.proxies, { exclude: source.exclude, excludeRate });
   const parsed = { ...all, proxies };
-  // 节点全被排除的机场等于没用，流量与到期日也不计入
-  if (proxies.length === 0) return { label, prefix, parsed, excluded, error: `${excluded} 个节点全被排除` };
-  return { label, prefix, parsed, excluded, landing: source.aiChain, userinfo: got.userinfo, cachedAt: got.cachedAt, directError: got.directError };
+  // 节点全被排除、也没有留存节点的机场不进合并结果，流量与到期日也不计入
+  return { label, prefix, parsed, excluded, current: all.proxies, fetchedAt: got.fetchedAt, landing: source.aiChain, userinfo: got.userinfo, cachedAt: got.cachedAt, directError: got.directError };
 }
 
 /**
@@ -514,10 +545,18 @@ async function syncStatus(env) {
 // 跟合并订阅用同一份缓存；refresh 为「重新检查」，不用新鲜缓存
 async function sourceDetails(env, ctx, record, refresh) {
   const sources = await Promise.all(
-    record.sources.map(async ({ url }) => {
+    record.sources.map(async ({ url, retain }) => {
       const got = await loadSource(env, ctx, url, { refresh });
       // 同名节点在筛选时一起处理，只列一次
-      const names = got.body ? [...new Set((got.parsed ?? parseSubscription(got.body)).proxies.map((p) => String(p.name)))] : [];
+      const current = got.body ? (got.parsed ?? parseSubscription(got.body)).proxies : [];
+      const names = [...new Set(current.map((p) => String(p.name)))];
+      const kept = retain ? await retainedNodes(env, url, current) : null;
+      const retained = new Set((kept?.healthy ?? []).map((p) => String(p.name)));
+      const describe = (name) => ({
+        name,
+        rate: extractRate(name).rate,
+        regions: CHAIN_REGION_REGEXES.filter(([, re]) => re.test(name)).map(([region]) => region),
+      });
       return {
         url,
         name: detectAirportName(got.disposition, url, NAME_FILTERS),
@@ -527,11 +566,8 @@ async function sourceDetails(env, ctx, record, refresh) {
         fetchedAt: got.fetchedAt ?? null,
         info: got.info,
         blocked: got.blocked,
-        nodes: names.map((name) => ({
-          name,
-          rate: extractRate(name).rate,
-          regions: CHAIN_REGION_REGEXES.filter(([, re]) => re.test(name)).map(([region]) => region),
-        })),
+        nodes: [...names.map(describe), ...[...retained].map((name) => ({ ...describe(name), retained: true }))],
+        ...(kept && { retention: kept.error ? { error: kept.error } : { healthy: kept.healthy.length, quarantined: kept.quarantined } }),
       };
     }),
   );
@@ -578,6 +614,7 @@ function validate(input) {
     const source = { name: sourceName, url };
     if (exclude.length) source.exclude = exclude;
     if (landing.length) source.aiChain = landing;
+    if (s?.retain === true) source.retain = true;
     // 这个机场自己的倍率门槛：没有这个键就跟随全局，null 表示不限
     if (s?.excludeRate === null) source.excludeRate = null;
     else if (validRate(s?.excludeRate) !== null) source.excludeRate = validRate(s.excludeRate);

@@ -224,6 +224,7 @@
   .src-status:empty { display: none; }
   .src-status .pill { margin-top: 1px; }
   .src-status .text { flex: 1; min-width: 200px; }
+  .src-retain { grid-column: 2 / -1; justify-self: start; font-size: 13px; }
   .bulk { margin-top: 10px; }
 
   /* 节点筛选 */
@@ -261,6 +262,7 @@
   .node:hover { background: var(--hover); }
   .node input { flex: none; margin: 0; accent-color: var(--accent); }
   .node .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .node .keep { flex: none; padding: 0 5px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; }
   .node .r { flex: none; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
   .node:has(input:not(:checked)) .n { color: var(--faint); text-decoration: line-through; }
   .node.by-rate { cursor: default; }
@@ -742,6 +744,8 @@ export function manualCopy(text, what) {
     if (own) chips.push(`${own} 个机场单独设门槛`);
     const manual = it.sources.reduce((n, s) => n + (s.exclude?.length || 0), 0);
     if (manual) chips.push(`手动排除 ${manual} 个节点`);
+    const retain = it.sources.filter((s) => s.retain).length;
+    if (retain) chips.push(`${retain} 个机场留存节点`);
     const landing = it.sources.reduce((n, s) => n + (s.aiChain?.length || 0), 0);
     const regions = it.aiChainGroups || [];
     if (landing || regions.length) {
@@ -910,9 +914,12 @@ export function manualCopy(text, what) {
       <input type="text" class="src-name" maxlength="20" title="自定义前缀（选填）" aria-label="自定义前缀（选填）">
       <input type="url" class="src-url" placeholder="https://机场订阅链接" aria-label="机场订阅链接">
       <button type="button" class="icon-btn danger src-del" title="移除" aria-label="移除">${icon('x')}</button>
-      <div class="src-status"></div>`;
+      <div class="src-status"></div>
+      <label class="switch src-retain" title="上游轮换后保留旧节点，每次更新订阅时检测，连得上才返回；3 天连不上就剔除">
+        <input type="checkbox" class="src-keep"><span class="track"></span><span>节点留存 <span class="hint">轮换掉的旧节点连得上就继续用</span></span></label>`;
     row.querySelector('.src-name').value = src.name || '';
     row.querySelector('.src-url').value = src.url || '';
+    row.querySelector('.src-keep').checked = src.retain === true;
     $('sources').appendChild(row);
   }
 
@@ -946,6 +953,8 @@ export function manualCopy(text, what) {
     } else if (st.fetchedAt) {
       parts.push(`${ago(st.fetchedAt)}更新`);
     }
+    const keep = st.retention;
+    if (keep) parts.push(keep.error ? `节点留存失败：${keep.error}` : `留存 ${keep.healthy} 个，隔离 ${keep.quarantined} 个`);
     return { kind, tag, text: parts.join(' · ') };
   }
 
@@ -1209,6 +1218,7 @@ export function manualCopy(text, what) {
         const name = escapeHtml(node.name);
         return `<label class="node${byRate ? ' by-rate' : ''}" title="${byRate ? `倍率 ≥ ${limit}，不导入：` : ''}${name}">` +
           `<input type="checkbox" data-focus="n:${name}" data-name="${name}"${on ? ' checked' : ''}${byRate ? ' disabled' : ''}><span class="n">${name}</span>` +
+          (node.retained ? '<span class="keep">留存</span>' : '') +
           (node.rate !== null ? `<span class="r">${node.rate}x</span>` : '') + '</label>';
       }).join('');
       body = `<div class="ng-body"><div class="ng-tools"><div class="chips">${chips}</div>
@@ -1428,7 +1438,8 @@ export function manualCopy(text, what) {
     const set = excludeByUrl.get(url);
     if (!set?.size) return [];
     const src = sourceByUrl.get(url);
-    if (!src || src.error) return [...set];
+    // 开了节点留存的机场也原样保留：隔离中的节点不在清单里，连得上后还会回来
+    if (!src || src.error || src.retention) return [...set];
     const names = new Set(src.nodes.map((n) => n.name));
     return [...set].filter((n) => names.has(n));
   }
@@ -1443,7 +1454,7 @@ export function manualCopy(text, what) {
   $('save-btn').onclick = async () => {
     const name = $('edit-name').value.trim();
     const sources = rows()
-      .map((r) => ({ name: r.querySelector('.src-name').value.trim(), url: urlOf(r) }))
+      .map((r) => ({ name: r.querySelector('.src-name').value.trim(), url: urlOf(r), retain: r.querySelector('.src-keep').checked }))
       .filter((s) => s.url)
       .map((s) => ({ ...s, exclude: excludeFor(s.url), ...rateFor(s.url), aiChain: landingFor(s.url) }));
     if (!name) { $('edit-name').focus(); return showMsg($('edit-msg'), '请填名称'); }
