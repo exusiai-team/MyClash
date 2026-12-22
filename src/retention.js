@@ -48,10 +48,12 @@ async function readState(env, url, current, fetchedAt) {
 }
 
 async function reachable(connect, { server, port }) {
+  // connect() 的 IPv6 地址要加方括号，不加会直接报错
+  const hostname = /^[^[].*:/.test(server) ? `[${server}]` : String(server);
   let socket;
   let timer;
   try {
-    socket = connect({ hostname: String(server), port: Number(port) });
+    socket = connect({ hostname, port: Number(port) });
     // 连不上时 closed 与 close() 也会 reject，结果以 opened 为准
     socket.closed.catch(() => {});
     await Promise.race([
