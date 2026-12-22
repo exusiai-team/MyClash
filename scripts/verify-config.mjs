@@ -1,4 +1,4 @@
-// 用真实内核检查 Worker 生成的配置：npm run verify:config
+// 用真实内核检查 Worker 生成的配置：pnpm run verify:config
 // 环境变量 MIHOMO_ALPHA（Mihomo Prerelease-Alpha）、SING_BOX 指向本机二进制，版本须与 config/engines.json 的 mihomo、singbox
 // 一致：配置只对照这两个预发布版，不再拿正式版检查。日志里有 warn / error / 弃用提示也不算通过。
 // （MIHOMO 留给规则构建用的正式版，见 scripts/rules/constants.mjs。）

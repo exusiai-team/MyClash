@@ -1,4 +1,4 @@
-// 本机预览：npm run preview:local
+// 本机预览：pnpm run preview:local
 //   示例订阅源  http://127.0.0.1:8790/demo.yaml（脱敏的多地区节点 + 一个信息节点，节点不能联网，只用来验证格式转换）
 //   Worker      http://127.0.0.1:8787/（被占用就往后找空闲端口；不结束任何已有进程）
 // 用 wrangler dev 的本地模式跑真实的 Worker 与静态资源：

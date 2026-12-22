@@ -322,7 +322,7 @@ LocalSend 先用 UDP 组播（`224.0.0.167:53317`）广播自己，收到的一�
 | --- | --- | --- |
 | 代抓订阅缓存 | 每 24 小时，或管理页触发 | `.github/workflows/refresh-cache.yml` |
 | best-ip 实测节点 | 每天 UTC+8 03:47 | `.github/workflows/classify.yml`，没设 `BESTIP_SERVICE_TOKEN` 就跳过 |
-| 测试 | PR 与 `main` 有更新时（只改文档不跑） | `npm run check`：单元测试 + `wrangler deploy --dry-run` |
+| 测试 | PR 与 `main` 有更新时（只改文档不跑） | `pnpm run check`：单元测试 + `wrangler deploy --dry-run` |
 | 发布规则快照 | 每天 UTC+8 04:30，或手动 | `.github/workflows/sync-rules.yml`，见上方「规则发布」 |
 | 依赖更新 | 每月 1 号 | Dependabot 合成一个 PR，测试通过后自动合并 |
 | 部署 | `main` 有更新时 | Cloudflare 自动重新部署 |
@@ -330,18 +330,18 @@ LocalSend 先用 UDP 组播（`224.0.0.167:53317`）广播自己，收到的一�
 ## 开发
 
 ```bash
-npm install
-npm test                 # 单元测试（先由 scripts/build-standalone.mjs 生成 public/script.js 与 public/shadowrocket.conf）
-npm run check            # 单元测试 + wrangler deploy --dry-run
-npm run preview:local    # 本机预览，见下方
-MIHOMO_ALPHA=<mihomo Prerelease-Alpha 路径> SING_BOX=<sing-box 路径> npm run verify:config   # 用真实内核检查生成的配置
-MIHOMO=… SING_BOX=… npm run build:rules -- --out rules-out           # 本机构建规则快照
-MIHOMO=… SING_BOX=… npm run verify:rules -- rules-out                # 校验规则快照
+pnpm install
+pnpm test                # 单元测试（先由 scripts/build-standalone.mjs 生成 public/script.js 与 public/shadowrocket.conf）
+pnpm run check           # 单元测试 + wrangler deploy --dry-run
+pnpm run preview:local   # 本机预览，见下方
+MIHOMO_ALPHA=<mihomo Prerelease-Alpha 路径> SING_BOX=<sing-box 路径> pnpm run verify:config   # 用真实内核检查生成的配置
+MIHOMO=… SING_BOX=… pnpm run build:rules --out rules-out           # 本机构建规则快照
+MIHOMO=… SING_BOX=… pnpm run verify:rules rules-out                # 校验规则快照
 ```
 
-设了内核变量时，`npm test` 还会跑需要内核的测试，没设就跳过：`MIHOMO_ALPHA`（Prerelease-Alpha）跑 Mihomo `-t`，`SING_BOX` 跑 sing-box check 与无特权冷启动，这两个的版本须与 `config/engines.json` 一致，不一致算失败；`MIHOMO`（正式版，版本见 `scripts/rules/constants.mjs`）与 `SING_BOX` 一起跑规则构建。`verify:config` 走完整的 Worker 流程（本机模拟订阅 → 合并 → best-ip 标签 → AI 链式），对生成的 Mihomo 配置用 Prerelease-Alpha（`MIHOMO_ALPHA`）跑 `mihomo -t`、sing-box 配置跑 `sing-box check`；日志里有 warn / error / deprecated 也算失败；没设或版本不符的内核标为「未验证」并以非零退出。
+设了内核变量时，`pnpm test` 还会跑需要内核的测试，没设就跳过：`MIHOMO_ALPHA`（Prerelease-Alpha）跑 Mihomo `-t`，`SING_BOX` 跑 sing-box check 与无特权冷启动，这两个的版本须与 `config/engines.json` 一致，不一致算失败；`MIHOMO`（正式版，版本见 `scripts/rules/constants.mjs`）与 `SING_BOX` 一起跑规则构建。`verify:config` 走完整的 Worker 流程（本机模拟订阅 → 合并 → best-ip 标签 → AI 链式），对生成的 Mihomo 配置用 Prerelease-Alpha（`MIHOMO_ALPHA`）跑 `mihomo -t`、sing-box 配置跑 `sing-box check`；日志里有 warn / error / deprecated 也算失败；没设或版本不符的内核标为「未验证」并以非零退出。
 
-**本机预览**：`npm run preview:local` 在 `http://127.0.0.1:8790/demo.yaml` 提供脱敏的示例订阅源，并用 wrangler dev 的本地模式在 `http://127.0.0.1:8787/`（被占用就往后找）跑真实的 Worker 与管理页：
+**本机预览**：`pnpm run preview:local` 在 `http://127.0.0.1:8790/demo.yaml` 提供脱敏的示例订阅源，并用 wrangler dev 的本地模式在 `http://127.0.0.1:8787/`（被占用就往后找）跑真实的 Worker 与管理页：
 
 - KV 放在临时目录，退出即删，不碰 `.wrangler/state` 与线上 KV；不读 `.dev.vars` / `.env`，`GITHUB_REPO`、`GITHUB_TOKEN` 置空，不会查询 GitHub 或触发 Actions
 - 在管理页「新建订阅」里把 `http://127.0.0.1:8790/demo.yaml` 当机场订阅贴进去；示例节点只用来验证格式转换，不能联网。也可以贴自己的订阅，由本机 Worker 去抓，只存在这次预览的临时 KV
@@ -378,7 +378,7 @@ MIHOMO=… SING_BOX=… npm run verify:rules -- rules-out                # 校�
 | `src/bestip.js` | best-ip 实测标签：KV 键名、节点指纹、结果精简与挂标签 |
 | `config/engines.json` | 生成配置对照的内核版本，只有预发布版：Mihomo Prerelease-Alpha 的提交号（`mihomo`）、sing-box（`singbox`）。规则构建用的内核版本在 `scripts/rules/constants.mjs` |
 | `public/index.html` | 管理页 |
-| `public/script.js`、`public/shadowrocket.conf` | 生成物（不进 git），由 `scripts/build-standalone.mjs` 离线生成，`npm test` 与 wrangler 构建前自动执行 |
+| `public/script.js`、`public/shadowrocket.conf` | 生成物（不进 git），由 `scripts/build-standalone.mjs` 离线生成，`pnpm test` 与 wrangler 构建前自动执行 |
 | `scripts/build-rules.mjs`、`scripts/verify-rules.mjs`、`scripts/rules/` | 构建与校验规则快照（`rules` 分支的内容） |
 | `scripts/verify-config.mjs` | 用真实内核检查生成的配置 |
 | `scripts/local-preview.mjs` | 本机预览 |
