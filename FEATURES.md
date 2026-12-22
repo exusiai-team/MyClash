@@ -230,7 +230,7 @@ Sukka 也拦部分 AI 与 Google 的遥测域名（如 `statsig.anthropic.com`�
 | 发布规则快照（每天 UTC+8 04:30） | 构建 Sukka 规则集与每个规则源的 sing-box `.srs`，内核回读、跟上一版比数量，通过才推到 `rules` 分支；上一版存 `rules-previous`，可手动 restore 回滚（见 README「规则发布」） |
 | 代抓订阅缓存（每 24 小时） | 非 Cloudflare IP 代抓机场订阅写进 KV |
 | best-ip 实测节点（每天 UTC+8 03:47） | 每个合并订阅交 best-ip 实测落地标签，写进 KV `res:<TOKEN>` |
-| 测试 | PR 与 `main` 有更新时跑 `npm run check`（单元测试与 `wrangler deploy --dry-run`） |
+| 测试 | PR 与 `main` 有更新时跑 `pnpm run check`（单元测试与 `wrangler deploy --dry-run`） |
 | 依赖更新 | Dependabot 每月合成一个 PR，测试通过自动合并 |
 
 ## 第三方数据
