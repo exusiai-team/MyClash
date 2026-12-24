@@ -77,7 +77,7 @@ export function directMemberNames() {
 export function planGroups(nodeNames, regionGroups) {
   const regionSelects = regionGroups.filter((g) => g.kind === 'select').map((g) => g.name);
   const functional = [
-    selectGroup(GROUP.DEFAULT, [GROUP.AUTO, ...regionSelects, GROUP.MANUAL], { icon: GROUP_ICONS.DEFAULT }),
+    selectGroup(GROUP.DEFAULT, [GROUP.AUTO, ...regionSelects, GROUP.MANUAL, GROUP.DIRECT], { icon: GROUP_ICONS.DEFAULT }),
     selectGroup(GROUP.MANUAL, [...nodeNames], { icon: GROUP_ICONS.MANUAL }),
     latencyGroup(GROUP.AUTO, [...nodeNames], { icon: GROUP_ICONS.AUTO }),
   ];
@@ -99,7 +99,7 @@ export function planGroups(nodeNames, regionGroups) {
       }),
     );
   }
-  functional.push(selectGroup(GROUP.FINAL, [GROUP.DEFAULT, GROUP.DIRECT, ...regionSelects], { icon: GROUP_ICONS.FINAL }));
+  functional.push(selectGroup(GROUP.FINAL, [GROUP.DEFAULT, GROUP.DIRECT, GROUP.MANUAL, GROUP.AUTO, ...regionSelects], { icon: GROUP_ICONS.FINAL }));
 
   const direct = selectGroup(GROUP.DIRECT, directMemberNames(), { url: DIRECT_TEST_URL, icon: GROUP_ICONS.DIRECT, hidden: false });
   const global = selectGroup(GROUP.GLOBAL, [...functional.map((g) => g.name), direct.name, ...regionGroups.map((g) => g.name)], {

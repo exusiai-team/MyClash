@@ -15,7 +15,8 @@ const baseline = JSON.parse(fs.readFileSync(new URL('./fixtures/mihomo-baseline.
 const roundTrip = (value) => JSON.parse(JSON.stringify(value));
 // 基线之后有意的改动（理由见 src/renderers/mihomo/index.js 的注释）：对照 mihomo Prerelease-Alpha 去掉不再读取的
 // endpoint-independent-nat；本仓库 rules 分支（国内镜像）的规则集直连下载；代理端口只接受回环、私网、链路本地来源
-// （lan-allowed-ips，src/policies/lan.js）；TCP 保活空闲 300 秒才开始探测。旧脚本的输出套上这些改动后，其余内容仍须逐项相同
+// （lan-allowed-ips，src/policies/lan.js）；TCP 保活空闲 300 秒才开始探测；「默认代理」末尾加「直连」，
+// 「漏网之鱼」补上手动 / 自动选择（src/core/groups.js）。旧脚本的输出套上这些改动后，其余内容仍须逐项相同
 const withIntendedChanges = (expected) => {
   const out = roundTrip(expected);
   assert.equal(out.tun['endpoint-independent-nat'], true, '基线里本来有 endpoint-independent-nat');
@@ -29,6 +30,9 @@ const withIntendedChanges = (expected) => {
   out['lan-allowed-ips'] = LAN_SOURCE_CIDRS;
   assert.equal(out['keep-alive-idle'], undefined, '基线没写 keep-alive-idle（内核按 Go 默认 15 秒）');
   out['keep-alive-idle'] = 300;
+  const members = (name) => out['proxy-groups'].find((g) => g.name === name).proxies;
+  members('默认代理').push('直连');
+  members('漏网之鱼').splice(2, 0, '手动选择', '自动选择');
   return out;
 };
 
