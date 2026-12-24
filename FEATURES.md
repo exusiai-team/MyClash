@@ -74,6 +74,7 @@
 | NovelAI 组 | 在「AI」组里（category-ai-!cn） | 新增「NovelAI」分流组，排在「AI」前面；域名取自 bett-rules 的 `category-ai-!cn.list`（bett-rules 没有单独的 novelai 规则集），图标 `public/icons/NovelAI.svg` | `addNovelAiGroup` |
 | IPv6 节点组 | 无 | 只看入口：收本机能用 IPv6 连上（server 是 IPv6 地址，或每天从各运营商视角查到域名都有 IPv6 地址）的节点，落地有没有 IPv6 不管；组里的节点设 `ip-version: ipv6`（只用 IPv6 连）。附自动选择组，图标 `public/icons/IPv6.svg` | `addIpv6Group` |
 | 默认选自动选择 | 地区组默认选第一个节点，默认代理默认选第一个地区 | 地区组默认「<地区>-自动选择」，默认代理默认全局「自动选择」 | `defaultToAuto` |
+| 固定组的选项 | 「默认代理」没有「直连」，「漏网之鱼」没有手动 / 自动选择 | 「默认代理」末尾加「直连」，「漏网之鱼」加「手动选择」「自动选择」；默认选择不变（sing-box 相同，小火箭原本就有） | `planGroups` |
 | 自动选择组排除 | 只排除 DIRECT | 另排除 HTTP / SOCKS5、高倍率与「勿跑大流量」节点；排除后为空的组不排除 | `excludeFromAutoGroups` |
 | AI 链式代理 | 无（上游的链式代理只给自定义节点用） | Worker 传入的节点与整组（有实测标签时只取实测家宽）各复制一份（🔗 开头），复制品经新增的「AI链式代理」组中转、放进「<地区>-链式」组；原节点不动，中转组连不到复制品，不会绕回 | `addAiChain` |
 | 实测分组 | 地区组、家宽节点组只看名称 | 有 best-ip 实测标签时：地区以实测落地国家为准；家宽加上实测住宅 / 移动网络、拿掉实测机房。没有标签照旧 | `addBestIp` |

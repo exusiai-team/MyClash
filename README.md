@@ -104,6 +104,7 @@ fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。�
 - 规则用 Mihomo Prerelease-Alpha 文档里的新写法，命中结果与逐条写相同：相邻、去往同一个组的零散规则收进 `type: inline` 规则集（如本机代理核心直连的 4 条 `PROCESS-NAME` 收成 `process-直连`），`fake-ip-filter` 改用规则模式（`fake-ip-filter-mode: rule`，mihomo v1.19.19 起）。sing-box 的对应写法见 [docs/singbox.md](docs/singbox.md)
 - 代理端口 7890 照旧监听所有地址给局域网设备用，但只接受回环、私网、链路本地来源（`lan-allowed-ips`，sing-box 用一条拒绝规则做同样的事，地址段在 `src/policies/lan.js`）：不限来源时，机器有公网 IPv6 又没开防火墙，7890 对整个互联网开放。TCP 保活空闲 300 秒才开始探测（原来按 Go 默认 15 秒），与 sing-box 一致
 - 本仓库 `rules` 分支的规则集（国内镜像 `cdn.jsdmirror.com`）写 `proxy: DIRECT` 直连下载：不写时下载也按路由规则走，冷启动时规则集还没加载，请求落到「漏网之鱼」，经境外节点去拉国内镜像。bett-rules 的 20 个 mrs 规则集同样同步进 `rules` 分支（`rules/<规则源 ID>.mrs`，与上游字节一致），Mihomo 配置里也指向国内镜像并直连下载，首次启动不依赖节点。**发布顺序：先发布 rules 分支，再部署 Worker**，否则这 20 个规则集会 404
+- 「默认代理」可选「直连」（排最后），「漏网之鱼」可选「手动选择」「自动选择」，默认选择都不变。「默认代理」选「直连」时，境外 DNS（`1.1.1.1`、`dns.google`）也跟着直连，解析可能被污染，只适合临时关代理
 - 自动选择组（url-test）只看延迟，所以：
   - 不选 HTTP / SOCKS5 节点（`exclude-type: DIRECT|Http|Socks5`）：机场混进来的这类节点多是公开代理，有的还是明文
   - 不选高倍率与「勿跑大流量」节点（`exclude-filter`）：倍率沿用原版「高倍率节点」组的判断，「高倍率节点-自动选择」本身不排除；手动选择组照样列出这些节点
