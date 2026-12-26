@@ -2,7 +2,8 @@ import { parseSubscription, mergeSubscriptions, filterProxies, extractRate, sumU
 import { cacheKey, CACHE_TTL_SECONDS } from './cache.js';
 import { retainNodes, retainedNodes } from './retention.js';
 import { toShadowrocket } from './rocket.js';
-import { RESULT_PREFIX, RESULT_TTL_SECONDS, attachTags, markIpv6Entry } from './bestip.js';
+import { RESULT_PREFIX, resultTtl, attachTags, markIpv6Entry } from './bestip.js';
+import { SOURCE_KEY, SOURCES_KEY } from './core/meta.js';
 import { nameFilters as NAME_FILTERS, regionRegexes } from './policies/regions.js';
 import { generateMihomoResult } from './renderers/mihomo/index.js';
 import generateSingbox from './renderers/singbox/index.js';
@@ -53,6 +54,7 @@ export default {
     try {
       return await route(request, env, ctx);
     } catch (err) {
+      if (!err.expose) logError('请求处理失败', err);
       return json({ error: err.expose ? err.message : '服务器错误' }, err.status ?? 500);
     }
   },
@@ -94,7 +96,7 @@ async function serveSubscription(env, ctx, token, origin, { target, requested, r
       ? text('所有机场订阅都已到期或流量用完（已自动屏蔽），请续费或在管理页更换订阅', 502)
       : results.some((r) => r.excluded)
         ? text('所有节点都被排除了（节点筛选），请在管理页调整', 502)
-        : text('所有机场订阅都抓取失败、已屏蔽或没有节点，请稍后再试', 502);
+        : text(['所有机场订阅都抓取失败、已屏蔽或没有节点，请稍后再试', ...results.flatMap((r) => (r.parseError ? [`[${r.label}] ${r.parseError}`] : []))].join('\n'), 502);
   }
 
   let config = mergeSubscriptions(
@@ -119,11 +121,12 @@ async function serveSubscription(env, ctx, token, origin, { target, requested, r
   if (retired) headers['X-MyClash-Migration'] = 'script=full retired; use format=mihomo';
   if (userinfo) headers['Subscription-Userinfo'] = userinfo;
   if (target === 'shadowrocket') return renderOutput(config, target, headers, [], userinfo);
+  if (override) markSources(ok, config);
   const landing = override ? markLanding(ok, config.proxies) : 0;
   const chainGroups = override ? (record.aiChainGroups ?? []) : [];
   if (chainGroups.length) config[AI_CHAIN_GROUPS_KEY] = chainGroups;
   // best-ip 实测标签只给覆写脚本分组用；不覆写的输出（含 best-ip 每天来拿的这份）不挂
-  const bestip = override ? await env.SUB_STORE.get(RESULT_PREFIX + token, 'json').catch(() => null) : null;
+  const bestip = override ? await env.SUB_STORE.get(RESULT_PREFIX + token, 'json').catch((err) => logError('读取 best-ip 结果失败', err)) : null;
   const tagged = bestip ? await attachTags(config.proxies, bestip) : 0;
   // 本机能用 IPv6 连上的节点（每天查到 server 域名有 IPv6 地址的），覆写脚本的「IPv6」组只收这些
   if (bestip) markIpv6Entry(config.proxies, bestip.ipv6Hosts);
@@ -179,6 +182,7 @@ function renderOutput(config, target, headers, comments, userinfo) {
       } else {
         const result = generateMihomoResult(config);
         config = result.config;
+        skipped = result.skipped ?? 0;
         nodes = result.sourceNodeCount;
       }
       // 全部被跳过或过滤时不给只剩直连的「成功」配置，让客户端保留上次的
@@ -188,13 +192,26 @@ function renderOutput(config, target, headers, comments, userinfo) {
       const filtered = merged - skipped - nodes;
       if (filtered > 0) headers['X-MyClash-Filtered'] = String(filtered);
       if (body !== undefined) return new Response(body, { headers });
-    } catch {
-      // 解析错误可能含节点凭据；不要将异常原文交给客户端。
+    } catch (err) {
+      // 解析错误可能含节点凭据；异常原文不交给客户端，日志也只记类型与调用位置
+      console.error(`生成 ${target} 配置失败：${err?.name}\n${String(err?.stack).split('\n').filter((line) => /^\s+at .+:\d+:\d+\)?$/.test(line)).join('\n')}`);
       return text('配置生成失败，请检查节点协议、可用节点及链式设置', 502);
     }
   }
   headers['Content-Type'] ??= 'text/yaml; charset=utf-8';
   return new Response(dumpConfig(config, comments), { headers });
+}
+
+/**
+ * 各机场的 dns / hosts 分开交给规划器：节点标上机场下标，配置顶层按同一下标列出。
+ * 节点顺序与 markLanding 同理（mergeSubscriptions 依序合并、只改名称）。O(节点数)
+ */
+function markSources(results, config) {
+  let k = 0;
+  results.forEach((r, i) => {
+    for (let n = r.parsed.proxies.length; n > 0; n--, k++) config.proxies[k] = { ...config.proxies[k], [SOURCE_KEY]: i };
+  });
+  config[SOURCES_KEY] = results.map((r) => ({ dns: r.parsed.dns, hosts: r.parsed.hosts }));
 }
 
 /**
@@ -273,11 +290,11 @@ async function fetchSource(env, ctx, source, index, mode, excludeRate) {
       if (mode === 'name') prefix = detected;
     }
   }
-  if (got.error) return { label, prefix, error: got.error };
+  if (got.error) return { label, prefix, error: got.error, parseError: got.parseError };
   // 到期或流量用完：节点多半已不能用，整个机场跳过（不解析节点），流量与到期日也不计入合并后的订阅
   if (got.blocked) return { label, prefix, blocked: blockReason(got), cachedAt: got.cachedAt, directError: got.directError };
   const all = got.parsed ?? parseSubscription(got.body);
-  if (all.proxies.length === 0) return { label, prefix, parsed: all, error: '没有可用节点' };
+  if (all.proxies.length === 0) return { label, prefix, error: all.error || '没有可用节点', parseError: all.error };
   const { proxies, excluded } = filterProxies(all.proxies, { exclude: source.exclude, excludeRate });
   const parsed = { ...all, proxies };
   // 节点全被排除、也没有留存节点的机场不进合并结果，流量与到期日也不计入
@@ -292,7 +309,7 @@ async function fetchSource(env, ctx, source, index, mode, excludeRate) {
  */
 async function loadSource(env, ctx, url, { refresh = false } = {}) {
   const key = await cacheKey(url);
-  const cached = await env.SUB_STORE.get(key, 'json').catch(() => null);
+  const cached = await env.SUB_STORE.get(key, 'json').catch((err) => logError('读取订阅缓存失败', err));
   if (cached?.body && !refresh && Date.now() - cached.fetchedAt < FRESH_MS) return withStatus(cached);
 
   // 没有缓存又刚失败过的机场，5 分钟内直接回报同一个错误，不再每次等它失败或超时
@@ -303,7 +320,7 @@ async function loadSource(env, ctx, url, { refresh = false } = {}) {
     // 只缓存解析得出节点的内容，避免把错误页存进去
     const parsed = got.error ? null : parseSubscription(got.body);
     if (!parsed?.proxies.length) {
-      const failure = { disposition: got.disposition, error: got.error ?? '没有可用节点' };
+      const failure = { disposition: got.disposition, error: got.error ?? (parsed.error || '没有可用节点'), parseError: parsed?.error };
       recentFailures.set(url, { at: Date.now(), got: failure });
       return failure;
     }
@@ -345,7 +362,10 @@ async function refusal(res) {
   try {
     const data = JSON.parse((await res.text()).slice(0, 2000));
     const reason = data?.message ?? data?.msg ?? data?.error;
-    return typeof reason === 'string' && reason.trim() ? `：${reason.trim().slice(0, 60)}` : '';
+    if (typeof reason !== 'string') return '';
+    // 机场给的文字会进订阅注释：控制字符、换行与落单的代理对换成空格；按码点截断，不切开表情符号
+    const clean = [...reason.replace(/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]+/gu, ' ').trim()].slice(0, 60).join('');
+    return clean ? `：${clean}` : '';
   } catch {
     return '';
   }
@@ -353,8 +373,14 @@ async function refusal(res) {
 
 // 回应送出后继续执行（背景更新缓存）；测试没有 ctx 时直接让它跑完
 function background(ctx, promise) {
-  const settled = promise.catch(() => {});
+  const settled = promise.catch((err) => logError('背景任务失败', err));
   ctx?.waitUntil?.(settled);
+}
+
+// JSON 解析错误的原文带着内容（订阅链接、节点凭据），不进日志
+function logError(what, err) {
+  console.error(`${what}：${err instanceof SyntaxError ? '记录格式错误' : String(err?.message ?? err)}`);
+  return null;
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(() => resolve(null), ms));
@@ -447,18 +473,24 @@ async function api(request, env, ctx, parts) {
   if (parts.length === 3 && parts[2] === 'rotate' && method === 'POST') {
     const next = newToken();
     const updated = { ...record, updatedAt: Date.now() };
+    // 先写新记录、最后删旧记录：中途失败时旧 TOKEN 还在，数据不丢
     await putRecord(env, next, updated);
+    await copyResult(env, token, next).catch((err) => logError('换 TOKEN 时复制 best-ip 结果失败', err));
     await env.SUB_STORE.delete(KEY_PREFIX + token);
-    // best-ip 实测标签跟着搬到新 TOKEN，不用等下次扫描
-    const bestip = await env.SUB_STORE.get(RESULT_PREFIX + token);
-    if (bestip) {
-      await env.SUB_STORE.put(RESULT_PREFIX + next, bestip, { expirationTtl: RESULT_TTL_SECONDS });
-      await env.SUB_STORE.delete(RESULT_PREFIX + token);
-    }
+    // 旧记录删掉后不能再报错，否则调用者拿不到新 TOKEN
+    await env.SUB_STORE.delete(RESULT_PREFIX + token).catch((err) => logError('换 TOKEN 时删除旧 best-ip 结果失败', err));
     return json({ token: next, ...updated });
   }
 
   throw new HttpError(405, '不支持的操作');
+}
+
+// best-ip 实测标签跟着搬到新 TOKEN，不用等下次扫描；有效期按扫描完成时间算剩下的，过期的不搬
+async function copyResult(env, from, to) {
+  const raw = await env.SUB_STORE.get(RESULT_PREFIX + from);
+  if (!raw) return;
+  const ttl = resultTtl(JSON.parse(raw).finishedAt);
+  if (ttl > 0) await env.SUB_STORE.put(RESULT_PREFIX + to, raw, { expirationTtl: ttl });
 }
 
 function githubHeaders(env) {

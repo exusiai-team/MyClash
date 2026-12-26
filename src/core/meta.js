@@ -9,7 +9,12 @@ export const AI_CHAIN_KEY = 'myclash-ai-chain';
 /** 配置顶层：整组走 AI 链式代理的组名 */
 export const AI_CHAIN_GROUPS_KEY = 'myclash-ai-chain-groups';
 
-export const NODE_META_KEYS = [BESTIP_KEY, IPV6_ENTRY_KEY, AI_CHAIN_KEY];
+/** 节点来自哪个机场：SOURCES_KEY 数组的下标 */
+export const SOURCE_KEY = 'myclash-source';
+/** 配置顶层：各机场自己的 { dns, hosts }，没有时全部节点共用配置顶层的 dns / hosts */
+export const SOURCES_KEY = 'myclash-sources';
+
+export const NODE_META_KEYS = [BESTIP_KEY, IPV6_ENTRY_KEY, AI_CHAIN_KEY, SOURCE_KEY];
 
 /** 去掉节点上的元数据，返回新物件 */
 export function stripMeta(node) {

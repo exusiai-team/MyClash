@@ -16,8 +16,9 @@ const roundTrip = (value) => JSON.parse(JSON.stringify(value));
 // 基线之后有意的改动（理由见 src/renderers/mihomo/index.js 的注释）：对照 mihomo Prerelease-Alpha 去掉不再读取的
 // endpoint-independent-nat；本仓库 rules 分支（国内镜像）的规则集直连下载；代理端口只接受回环、私网、链路本地来源
 // （lan-allowed-ips，src/policies/lan.js）；TCP 保活空闲 300 秒才开始探测；「默认代理」末尾加「直连」，
-// 「漏网之鱼」补上手动 / 自动选择（src/core/groups.js）。旧脚本的输出套上这些改动后，其余内容仍须逐项相同
-const withIntendedChanges = (expected) => {
+// 「漏网之鱼」补上手动 / 自动选择（src/core/groups.js）；重名但设置不同的节点编号保留、dialer-proxy 指向不存在节点的整条剔除
+// （src/core/nodes.js，只有 messy 有这两种节点）。旧脚本的输出套上这些改动后，其余内容仍须逐项相同
+const withIntendedChanges = (expected, input) => {
   const out = roundTrip(expected);
   assert.equal(out.tun['endpoint-independent-nat'], true, '基线里本来有 endpoint-independent-nat');
   delete out.tun['endpoint-independent-nat'];
@@ -33,6 +34,19 @@ const withIntendedChanges = (expected) => {
   const members = (name) => out['proxy-groups'].find((g) => g.name === name).proxies;
   members('默认代理').push('直连');
   members('漏网之鱼').splice(2, 0, '手动选择', '自动选择');
+  const broken = '🇬🇧 英国 02'; // 旧脚本去掉它的 dialer-proxy，改成直连
+  if (input.proxies.some((p) => p.name === broken && p['dialer-proxy'] === '不存在')) {
+    // 两个节点在订阅里相邻，所以新节点正好排在被剔除的位置；只有一方的组各自增减
+    const [first, kept] = ['🇯🇵 日本 02', '🇯🇵 日本 02 2'];
+    const swap = (names) => {
+      const at = names.indexOf(broken);
+      if (at >= 0) names.splice(at, 1, ...(names.includes(first) ? [kept] : []));
+      else if (names.includes(first)) names.push(kept);
+    };
+    out['proxy-groups'].forEach((g) => swap(g.proxies));
+    const second = input.proxies.filter((p) => p.name.replace(/\s+/g, ' ').trim() === '日本 02')[1];
+    out.proxies.splice(out.proxies.findIndex((p) => p.name === broken), 1, { ...second, name: kept });
+  }
   return out;
 };
 
@@ -72,7 +86,7 @@ test('基线：固定的是线上 rules 分支 6af54e18 的 script.js', () => {
 for (const [name, { input, expected }] of Object.entries(baseline.cases)) {
   test(`基线 ${name}：generateMihomo 与旧脚本输出相同，不改输入`, () => {
     const before = JSON.stringify(input);
-    assert.deepEqual(expandNewSyntax(generateMihomo(input)), withIntendedChanges(expected));
+    assert.deepEqual(expandNewSyntax(generateMihomo(input)), withIntendedChanges(expected, input));
     assert.equal(JSON.stringify(input), before);
   });
 }
@@ -95,6 +109,6 @@ test('独立脚本：打包结果带 MIT 声明，在空白环境里调用全局
   vm.runInContext(source, ctx);
   for (const [name, { input, expected }] of Object.entries(baseline.cases)) {
     const out = JSON.parse(vm.runInContext(`JSON.stringify(main(${JSON.stringify(input)}))`, ctx));
-    assert.deepEqual(expandNewSyntax(out), withIntendedChanges(expected), name);
+    assert.deepEqual(expandNewSyntax(out), withIntendedChanges(expected, input), name);
   }
 });

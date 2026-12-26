@@ -4,6 +4,7 @@ import { COMMON_DNS } from '../../policies/dns.js';
 import {
   canonicalIp,
   createDomainMatcher,
+  hostSpecificity,
   isIpAddress,
   isLocalListenDns,
   isLocalListenTarget,
@@ -65,17 +66,16 @@ function simplifyDomainPolicy(policy) {
 }
 
 /**
- * @param {object} source 订阅原本的 dns
- * @param {object[]} nodes 规划后的节点（server 已按 hosts 改写）
- * @returns {{ dns: object, providers: object }} providers 是 dns 引用、要并进 rule-providers 的 inline 规则集
+ * 一个机场的节点域名 policy 与 fake-ip-filter 条目
+ * @param {object} source 这个机场订阅原本的 dns
+ * @param {object[]} nodes 这个机场规划后的节点（server 已按 hosts 改写）
  */
-export function buildDns(source = {}, nodes) {
+function sourcePolicy(source, nodes) {
   const listen = parseListenValue(source.listen);
   const psn = toDnsList(source['proxy-server-nameserver']);
   const policyEntries = Object.entries({ ...source['nameserver-policy'], ...source['proxy-server-nameserver-policy'] });
   const domains = nodeDomains(nodes);
   const matchNodeDomain = createDomainMatcher(domains);
-
   const isCommonDns = (dns) => {
     const value = String(dns ?? '').trim().toLowerCase();
     if (!value) return false;
@@ -100,11 +100,56 @@ export function buildDns(source = {}, nodes) {
     const covered = Object.keys(nodePolicy);
     for (const domain of domains) if (!covered.some((p) => matchDomainPattern(p, domain))) nodePolicy[domain] = privateDns;
   }
+  const fakeIpFilter = toDnsList(source['fake-ip-filter']).filter((p) => matchNodeDomain(p));
+  return { domains, nodePolicy, fakeIpFilter };
+}
+
+/** 通配 policy 展开成该机场自己的具体域名（取最具体的一条），不波及别的机场 */
+function expandPolicy({ domains, nodePolicy }) {
+  // sort 稳定：同级按订阅里靠前的
+  const patterns = Object.keys(nodePolicy).sort((a, b) => hostSpecificity(b) - hostSpecificity(a));
+  const exact = new Map();
+  const wild = [];
+  for (const p of patterns) {
+    if (hostSpecificity(p) === 3) {
+      if (!exact.has(p.toLowerCase())) exact.set(p.toLowerCase(), p);
+    } else wild.push(p);
+  }
+  const out = [];
+  for (const domain of domains) {
+    const hit = exact.get(domain) ?? wild.find((p) => matchDomainPattern(p, domain));
+    if (hit !== undefined) out.push([domain, nodePolicy[hit]]);
+  }
+  return out;
+}
+
+/** 多个机场的结果合并：同一个节点域名两边都指定时，DNS 取并集 */
+function mergePolicies(parts) {
+  const policy = new Map();
+  for (const part of parts) {
+    for (const [domain, dns] of expandPolicy(part)) {
+      const old = policy.get(domain);
+      policy.set(domain, old === undefined ? dns : [...new Set([...toDnsList(old), ...toDnsList(dns)])]);
+    }
+  }
+  return {
+    domains: new Set(parts.flatMap((p) => [...p.domains])),
+    nodePolicy: Object.fromEntries(policy),
+    fakeIpFilter: [...new Set(parts.flatMap((p) => p.fakeIpFilter))],
+  };
+}
+
+/**
+ * @param {{ dns?: object, nodes: object[] }[]} sources 各机场的 dns 与节点（createPlan 的 sources）
+ * @returns {{ dns: object, providers: object }} providers 是 dns 引用、要并进 rule-providers 的 inline 规则集
+ */
+export function buildDns(sources) {
+  const parts = sources.map((s) => sourcePolicy(s.dns || {}, s.nodes));
+  const { domains, nodePolicy, fakeIpFilter } = parts.length === 1 ? parts[0] : mergePolicies(parts);
   const keys = Object.keys(nodePolicy);
   const proxyServerPolicy =
     domains.size === keys.length && keys.every((d) => domains.has(d.toLowerCase())) ? simplifyDomainPolicy(nodePolicy) : nodePolicy;
-  const nodeFakeIpFilter = (source['fake-ip-filter'] || []).filter((p) => matchNodeDomain(p));
-  const providers = nodeFakeIpFilter.length ? { [NODE_FAKE_IP_FILTER]: { type: 'inline', behavior: 'domain', payload: nodeFakeIpFilter } } : {};
+  const providers = fakeIpFilter.length ? { [NODE_FAKE_IP_FILTER]: { type: 'inline', behavior: 'domain', payload: fakeIpFilter } } : {};
   const realIpSets = [...REAL_IP_RULE_SETS, ...Object.keys(providers)];
 
   const dns = {

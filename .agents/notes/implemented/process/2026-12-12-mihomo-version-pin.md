@@ -10,7 +10,7 @@ Mihomo 配置按 Prerelease-Alpha 的文档设置（见[配置对齐最新预发
 
 ## Decision
 
-- `config/engines.json` 只记配置对照的两个预发布版：`mihomo`（Prerelease-Alpha 的提交号 `alpha-af0c8cd`）、`singbox`（`1.15.0-beta.1`），管理页显示这两个。正式版只出现在规则构建的版本钉里（下一条）。为什么不再对照正式版，见[只对照最新预发布内核](../feature/2026-12-13-drop-stable-kernel-compat.md)。
+- `config/engines.json` 只记配置对照的两个预发布版：`mihomo`（Prerelease-Alpha 的提交号，2026-12-26 起为 `alpha-a7491bf`；原来的 `alpha-af0c8cd` 已从发布页下架）、`singbox`（`1.15.0-beta.1`），管理页显示这两个。正式版只出现在规则构建的版本钉里（下一条）。为什么不再对照正式版，见[只对照最新预发布内核](../feature/2026-12-13-drop-stable-kernel-compat.md)。
 - CI 构建与校验 .mrs 只用正式版：`scripts/rules/constants.mjs` 与 `.github/workflows/sync-rules.yml` 的 `MIHOMO_VERSION` 都是 `v1.19.34`。`scripts/rules/tools.mjs` 按 `constants.mjs` 核对内核版本，误把 alpha 交给构建会报错（读不出版本号，或版本不符），不会悄悄用错内核。sing-box 的预发布版有固定 tag（`v1.15.0-beta.1`），CI 照常下载这个版本。
 - `scripts/verify-config.mjs`：
   - 只用 `MIHOMO_ALPHA`（Prerelease-Alpha）跑 `mihomo -t`；`versionOf` 认 `vX.Y.Z` 与 `alpha-<提交号>`，版本必须与 `config/engines.json` 的 `mihomo` 一致。`MIHOMO` 留给规则构建用的正式版。
@@ -35,6 +35,7 @@ Mihomo 配置按 Prerelease-Alpha 的文档设置（见[配置对齐最新预发
 
 ## Verification
 
+- 2026-12-26：换成 `alpha-a7491bf` 后，`MIHOMO=<v1.19.34> MIHOMO_ALPHA=<alpha-a7491bf> SING_BOX=<1.15.0-beta.1> pnpm test` 153 项全部通过、0 跳过，`pnpm run verify:config` 两项通过。
 - 2026-12-13：`MIHOMO_ALPHA=<alpha-af0c8cd> SING_BOX=<1.15.0-beta.1> npm run verify:config` 两项通过；把 `MIHOMO_ALPHA` 换成 v1.19.34 时报版本不符，exit 1。
 - 同一份规则文本，alpha-af0c8cd 与 v1.19.34 转出的 .mrs sha256 相同（domain `45229026…`，ipcidr `e8c90021…`），两边互相解码的结果也一致。
 - `MIHOMO=<v1.19.34> MIHOMO_ALPHA=<alpha-af0c8cd> SING_BOX=<1.15.0-alpha.18> npm run verify:config`：三项都通过，exit 0。

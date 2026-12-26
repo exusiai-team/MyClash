@@ -45,6 +45,8 @@ function sample() {
       { name: '🇺🇸 美国 04', type: 'socks5', server: '198.51.100.3', port: 1080, udp: true, username: 'u', password: 'p' },
       { name: '🇭🇰 香港 03 落地', type: 'ss', server: '203.0.113.3', port: 8388, cipher: 'aes-256-gcm', password: 'p', 'dialer-proxy': '🇭🇰 香港 01' },
       { name: '🇭🇰 香港 04 ssr', type: 'ssr', server: 'x.invalid', port: 1, cipher: 'rc4', password: 'p', protocol: 'origin', obfs: 'plain' },
+      // 坏的 REALITY 公钥：单独剔除，不能让内核拒收整份配置
+      { name: '🇺🇸 美国 07 坏公钥', type: 'vless', server: 'us7.example.invalid', port: 443, uuid: UUID, tls: true, 'reality-opts': { 'public-key': 'pk' } },
     ],
     'myclash-ai-chain-groups': ['香港'],
   };
@@ -72,7 +74,7 @@ test('sing-box check 通过（含 TUN、FakeIP、规则集、链式 detour）', 
   const dir = mkdtempSync(join(tmpdir(), 'sb-check-'));
   try {
     const { config, skipped } = generateSingbox(sample());
-    assert.equal(skipped, 1); // ssr
+    assert.equal(skipped, 2); // ssr、坏公钥
     assert.ok(config.outbounds.some((o) => o.type === 'anytls' && o.tls?.utls?.enabled), 'anytls 节点应转换成出站');
     assert.ok(config.outbounds.some((o) => o.tls?.certificate_sha256), '证书指纹应转成 certificate_sha256');
     assert.deepEqual(config.outbounds.filter((o) => o.type === 'snell').map((o) => o.version), [4, 6]);

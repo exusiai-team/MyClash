@@ -134,6 +134,31 @@ function fingerprintToBase64(v) {
   return btoa(bin);
 }
 
+/** sing-box（Go）按标准 base64 解密钥：要带填充、不认 URL 安全字母表，忽略换行；返回字节数，解不开给 -1 */
+function base64Length(v) {
+  const s = String(v).replace(/[\r\n]/g, '');
+  return s.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(s) ? atob(s).length : -1;
+}
+
+/** shadowsocks 2022 密钥：长度按方法固定；只有 AES 方法能用冒号串多级密钥（EIH） */
+function checkSs2022Key(method, password) {
+  const size = method.endsWith('aes-128-gcm') ? 16 : 32;
+  const keys = password.split(':');
+  if (keys.length > 1 && !method.includes('-aes-')) fail('invalid password');
+  if (keys.some((k) => base64Length(k) !== size)) fail('invalid password');
+}
+
+/** tuic 的 uuid 必须能解析（vless / vmess 任意字符串都行，sing-box 会派生 UUID） */
+const UUID_HEX = '(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
+const UUID_RE = new RegExp(`^(?:${UUID_HEX}|\\{${UUID_HEX}\\}|urn:uuid:${UUID_HEX})$`, 'i');
+
+/** ws / httpupgrade / h2 的 path：非法的百分号转义会让内核拒收整份配置 */
+function pathString(v) {
+  const path = String(v);
+  if (/%(?![0-9a-f]{2})/i.test(path)) fail('invalid path');
+  return path;
+}
+
 function isIp(host) {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');
 }
@@ -173,9 +198,9 @@ function serverFields(node) {
 }
 
 /**
- * TLS 块。force = 协议本身必须 TLS（trojan / hysteria2 / tuic）
+ * TLS 块。force = 协议本身必须 TLS（trojan / hysteria2 / tuic）；quic = 走 QUIC（hysteria2 / tuic）
  */
-function tlsFields(node, { force = false, sniKeys = ['sni', 'servername'] } = {}) {
+function tlsFields(node, { force = false, quic = false, sniKeys = ['sni', 'servername'] } = {}) {
   const enabled = force || node.tls === true;
   if (!enabled) {
     // 这些字段说明节点本该走 TLS，却没开：不猜，不收。
@@ -199,17 +224,24 @@ function tlsFields(node, { force = false, sniKeys = ['sni', 'servername'] } = {}
     if (!isEmpty(node['ca-str']) || !isEmpty(node.ca)) fail('fingerprint with ca');
     tls.certificate_sha256 = [fingerprintToBase64(node.fingerprint)];
   }
-  if (!isEmpty(node['ca-str'])) tls.certificate = String(node['ca-str']);
-  else if (!isEmpty(node.ca)) tls.certificate_path = String(node.ca);
+  // ca 是生成端看不到的本地文件路径，客户端上没有这个文件内核就拒收整份配置
+  if (!isEmpty(node['ca-str'])) {
+    if (!String(node['ca-str']).includes('-----BEGIN CERTIFICATE-----')) fail('invalid ca-str');
+    tls.certificate = String(node['ca-str']);
+  } else if (!isEmpty(node.ca)) fail('unsupported ca path');
 
-  const fp = node['client-fingerprint'];
+  // QUIC 上没有 uTLS / REALITY：Mihomo 的 hysteria2 / tuic 不用这两项，sing-box 带上会连不上
+  const fp = quic ? undefined : node['client-fingerprint'];
   if (!isEmpty(fp) && fp !== 'none') {
     if (!UTLS_FINGERPRINTS.has(fp)) fail('unsupported client-fingerprint');
     tls.utls = { enabled: true, fingerprint: fp };
   }
-  const reality = node['reality-opts'];
+  const reality = quic ? undefined : node['reality-opts'];
   if (!isEmpty(reality)) {
-    if (typeof reality['public-key'] !== 'string' || !reality['public-key']) fail('invalid reality-opts');
+    // X25519 公钥：32 字节的无填充 URL 安全 base64
+    if (typeof reality['public-key'] !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(reality['public-key'].replace(/[\r\n]/g, ''))) fail('invalid reality-opts');
+    // short-id：最多 8 字节的十六进制
+    if (!/^(?:[0-9a-f]{2}){0,8}$/i.test(String(reality['short-id'] ?? ''))) fail('invalid reality-opts.short-id');
     for (const k of Object.keys(reality)) {
       if (!['public-key', 'short-id', 'support-x25519mlkem768'].includes(k) && !isEmpty(reality[k])) fail(`unsupported reality-opts.${k}`);
     }
@@ -222,6 +254,8 @@ function tlsFields(node, { force = false, sniKeys = ['sni', 'servername'] } = {}
     for (const k of Object.keys(ech)) {
       if (!['enable', 'config', 'query-server-name'].includes(k) && !isEmpty(ech[k])) fail(`unsupported ech-opts.${k}`);
     }
+    if (tls.reality) fail('ech with reality');
+    if (!isEmpty(ech.config) && base64Length(String(ech.config).replace(/\s/g, '')) < 0) fail('invalid ech-opts.config');
     tls.ech = { enabled: true };
     if (!isEmpty(ech.config)) tls.ech.config = ['-----BEGIN ECH CONFIGS-----', String(ech.config), '-----END ECH CONFIGS-----'];
     if (!isEmpty(ech['query-server-name'])) tls.ech.query_server_name = String(ech['query-server-name']);
@@ -252,7 +286,7 @@ function transportFields(node, tlsOn) {
       const headers = wsHeaders(o.headers);
       if (o['v2ray-http-upgrade']) {
         const t = { type: 'httpupgrade' };
-        if (o.path) t.path = String(o.path);
+        if (o.path) t.path = pathString(o.path);
         if (headers) {
           const { Host, host, ...rest } = headers;
           if (Host ?? host) t.host = Host ?? host;
@@ -261,7 +295,7 @@ function transportFields(node, tlsOn) {
         return t;
       }
       const t = { type: 'ws' };
-      if (o.path) t.path = String(o.path);
+      if (o.path) t.path = pathString(o.path);
       if (headers) t.headers = headers;
       if (!isEmpty(o['max-early-data'])) t.max_early_data = Number(o['max-early-data']);
       if (!isEmpty(o['early-data-header-name'])) t.early_data_header_name = String(o['early-data-header-name']);
@@ -273,7 +307,7 @@ function transportFields(node, tlsOn) {
       const t = { type: 'http' };
       const host = toList(o.host);
       if (host.length) t.host = host;
-      if (o.path) t.path = String(o.path);
+      if (o.path) t.path = pathString(o.path);
       return t;
     }
     case 'grpc': {
@@ -287,6 +321,21 @@ function transportFields(node, tlsOn) {
     default:
       return fail(`unsupported network ${network}`);
   }
+}
+
+/**
+ * Mihomo 的 ws（含 httpupgrade）握手（adapter/outbound 的 vmess.go、vless.go、trojan.go）：
+ * vmess / vless 没写 servername 时拿 Host 头当 SNI，ALPN 固定 http/1.1；trojan 只在没写 alpn 时默认 http/1.1
+ */
+function wsTls(node, tls) {
+  if (!tls || node.network !== 'ws') return;
+  if (String(node.type).toLowerCase() === 'trojan') {
+    tls.alpn ??= ['http/1.1'];
+    return;
+  }
+  const host = Object.entries(node['ws-opts']?.headers ?? {}).find(([k]) => k.toLowerCase() === 'host')?.[1];
+  if (!tls.server_name && !isEmpty(host)) tls.server_name = String(host);
+  tls.alpn = ['http/1.1'];
 }
 
 function multiplexFields(smux) {
@@ -341,6 +390,7 @@ const converters = {
     const method = SS_METHOD_ALIASES[raw] ?? raw;
     if (!SS_METHODS.has(method)) fail('unsupported cipher');
     if (method !== 'none' && isEmpty(node.password)) fail('missing password');
+    if (method.startsWith('2022-')) checkSs2022Key(method, String(node.password));
     const out = { type: 'shadowsocks', ...serverFields(node), method, password: String(node.password ?? ''), ...pluginFields(node) };
     if (node['udp-over-tcp'] === true) {
       out.udp_over_tcp = { enabled: true, version: Number(node['udp-over-tcp-version'] ?? 1) };
@@ -365,6 +415,7 @@ const converters = {
     if (tls) out.tls = tls;
     const transport = transportFields(node, Boolean(tls));
     if (transport) out.transport = transport;
+    wsTls(node, tls);
     const mux = multiplexFields(node.smux);
     if (mux) out.multiplex = mux;
     return out;
@@ -384,6 +435,7 @@ const converters = {
     if (tls) out.tls = tls;
     const transport = transportFields(node, Boolean(tls));
     if (transport) out.transport = transport;
+    wsTls(node, tls);
     const mux = multiplexFields(node.smux);
     if (mux) out.multiplex = mux;
     return out;
@@ -396,6 +448,7 @@ const converters = {
     const out = { type: 'trojan', ...serverFields(node), password: String(node.password), ...tcpOnly(node), tls };
     const transport = transportFields(node, true);
     if (transport) out.transport = transport;
+    wsTls(node, tls);
     const mux = multiplexFields(node.smux);
     if (mux) out.multiplex = mux;
     return out;
@@ -485,11 +538,14 @@ const converters = {
       out.hop_interval = `${lo}s`;
       if (hi !== undefined && hi !== lo) out.hop_interval_max = `${hi}s`;
     }
-    if (!isEmpty(node.up)) out.up_mbps = parseMbps(node.up, 'up');
-    if (!isEmpty(node.down)) out.down_mbps = parseMbps(node.down, 'down');
+    // Mihomo 里 0 等于没写（走 BBR）
+    const set = (v) => !isEmpty(v) && !/^\s*0+(\.0+)?(?![\d.])/.test(String(v));
+    if (set(node.up)) out.up_mbps = parseMbps(node.up, 'up');
+    if (set(node.down)) out.down_mbps = parseMbps(node.down, 'down');
     if (!isEmpty(node.obfs)) {
       if (node.obfs !== 'salamander' && node.obfs !== 'gecko') fail('unsupported obfs');
-      out.obfs = { type: node.obfs, password: String(node['obfs-password'] ?? '') };
+      if (isEmpty(node['obfs-password'])) fail('missing obfs-password');
+      out.obfs = { type: node.obfs, password: String(node['obfs-password']) };
       // gecko（1.14.0）的包长上下限；salamander 用不到，Mihomo 也忽略
       if (node.obfs === 'gecko') {
         for (const [k, field] of [['obfs-min-packet-size', 'min_packet_size'], ['obfs-max-packet-size', 'max_packet_size']]) {
@@ -506,15 +562,18 @@ const converters = {
       out.bbr_profile = node['bbr-profile'];
     }
     out.password = String(password);
-    out.tls = tlsFields(node, { force: true });
+    out.tls = tlsFields(node, { force: true, quic: true });
     return out;
   },
 
   tuic(node) {
     if (!isEmpty(node.token)) fail('unsupported tuic v4 token');
     if (isEmpty(node.uuid) || isEmpty(node.password)) fail('missing uuid or password');
+    if (!UUID_RE.test(String(node.uuid))) fail('invalid uuid');
     const { server, server_port } = serverFields(node);
-    const tls = tlsFields(node, { force: true });
+    const tls = tlsFields(node, { force: true, quic: true });
+    // Mihomo 的 TuicOption：没写 alpn 默认 h3
+    if (node.alpn === undefined || node.alpn === null) tls.alpn = ['h3'];
     // Mihomo 的 ip：连这个地址，server 仍当 SNI
     const out = { type: 'tuic', server, server_port, uuid: String(node.uuid), password: String(node.password) };
     if (!isEmpty(node.ip)) {

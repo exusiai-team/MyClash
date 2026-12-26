@@ -9,7 +9,7 @@ import { HIGH_RATE } from '../policies/regions.js';
 import { applyAiChain } from './chain.js';
 import { planGroups, planRegionGroups } from './groups.js';
 import { resolveNodeServers } from './hosts.js';
-import { AI_CHAIN_GROUPS_KEY, stripMeta } from './meta.js';
+import { AI_CHAIN_GROUPS_KEY, SOURCE_KEY, SOURCES_KEY, stripMeta } from './meta.js';
 import { createClassifier, normalizeNodes } from './nodes.js';
 import { validatePlan } from './validate.js';
 
@@ -41,8 +41,25 @@ function finishGroup(g) {
 }
 
 /**
+ * 按机场归拢最终节点（含链式复制品），各配自己的 dns；没有来源元数据时只有一项。
+ * 有元数据但没标来源的节点归到用顶层 dns 的一项
+ */
+function planSources(config, tagged, nodes) {
+  const own = Array.isArray(config[SOURCES_KEY]) ? config[SOURCES_KEY] : [];
+  if (!own.length) return [{ dns: config.dns || {}, nodes }];
+  const sources = own.map((s) => ({ dns: s?.dns || {}, nodes: [] }));
+  const rest = { dns: config.dns || {}, nodes: [] };
+  tagged.forEach((n, i) => {
+    const source = sources[n[SOURCE_KEY]];
+    if (source) source.nodes.push(nodes[i]);
+    else if (n.type !== 'direct') rest.nodes.push(nodes[i]);
+  });
+  return rest.nodes.length ? [...sources, rest] : sources;
+}
+
+/**
  * @param {object} config 合并后的订阅：proxies（可带 _bestip、myclash-ipv6-entry、myclash-ai-chain），
- *   dns、hosts，以及 myclash-ai-chain-groups
+ *   dns、hosts、各机场的 myclash-sources，以及 myclash-ai-chain-groups
  * @returns {{
  *   nodes: object[],
  *   groups: { name: string, kind: 'select'|'latency'|'fallback'|'balance', members: string[], url?: string, interval?: number,
@@ -51,6 +68,7 @@ function finishGroup(g) {
  *     exclude?: { types: string[], pattern?: string } }[],
  *   rules: string[],
  *   providers: Record<string, { type: string, format: string, behavior: string, interval: number, url: string, path: string }>,
+ *   sources: { dns: object, nodes: object[] }[],
  *   sourceNodeCount: number,
  * }} sourceNodeCount：过滤、标准化、去重后的订阅节点数，不含内置直连节点与 AI 链式复制品
  */
@@ -71,8 +89,10 @@ export function createPlan(config) {
   applyAutoExclude(groups, withChain);
 
   const providers = Object.fromEntries([...BASE_PROVIDER_IDS, ...providerIds].map((id) => [id, { ...PROVIDERS[id] }]));
+  const nodes = withChain.map(stripMeta);
   const plan = {
-    nodes: withChain.map(stripMeta),
+    nodes,
+    sources: planSources(config, withChain, nodes),
     groups: groups.map(finishGroup),
     rules: orderRules(ruleParts),
     providers,

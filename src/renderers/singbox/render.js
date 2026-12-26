@@ -104,7 +104,7 @@ function applyExclude(group, typeOf) {
 }
 
 function renderGroup(group, typeOf) {
-  const mapMember = (m) => (m in builtin ? builtin[m]() : m);
+  const mapMember = (m) => (Object.hasOwn(builtin, m) ? builtin[m]() : m);
   const raw = group.kind === 'select' ? group.members : applyExclude(group, typeOf);
   let members = [...new Set(raw.map(mapMember).filter(Boolean))];
   if (!members.length) members = [TAG.REJECT];
@@ -166,9 +166,10 @@ export function renderPlan(plan) {
     if (!r.ok) throw new Error(`sing-box 渲染器无法转换规划后的节点（${r.reason}）`);
     return r.outbound;
   });
+  const byName = new Map(plan.nodes.map((n) => [n.name, n]));
   const typeOf = (name) => {
     if (name === 'DIRECT') return 'direct';
-    const node = plan.nodes.find((n) => n.name === name);
+    const node = byName.get(name);
     return node ? String(node.type).toLowerCase() : 'group';
   };
   const groupOutbounds = plan.groups.map((g) => renderGroup(g, typeOf));

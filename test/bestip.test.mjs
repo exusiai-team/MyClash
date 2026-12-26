@@ -100,7 +100,7 @@ const HOST_PROXIES = [
   { name: 'g', server: 'mixed.example' },
 ];
 
-test('ipv6Hosts：只查域名、去重，答了的视角都有 AAAA 才算，查询全失败的当没有', async () => {
+test('ipv6Hosts：只查域名、去重，答了的视角都有 AAAA 才算，查询全失败的列进 unanswered', async () => {
   const asked = [];
   const fetchImpl = async (url) => {
     const name = new URL(url).searchParams.get('name');
@@ -109,11 +109,12 @@ test('ipv6Hosts：只查域名、去重，答了的视角都有 AAAA 才算，�
     const subnet = new URL(url).searchParams.get('edns_client_subnet');
     const v6 = { Status: 0, Answer: [{ type: 5 }, { type: 28 }] };
     const v4 = { Status: 0, Answer: [{ type: 5 }] };
+    if (name === 'bad.example') throw new TypeError('fetch failed');
     // mixed.example 只在不带子网时有 IPv6 地址（按地区给不同地址）
-    return { json: async () => ({ 'v6.example': v6, 'mixed.example': subnet ? v4 : v6, 'bad.example': null }[name] ?? v4) };
+    return { json: async () => ({ 'v6.example': v6, 'mixed.example': subnet ? v4 : v6 }[name] ?? v4) };
   };
-  assert.deepEqual(await ipv6Hosts(HOST_PROXIES, { fetchImpl }), ['v6.example']);
-  // 每个视角都要有 IPv6 地址：有的要查完四个视角，一个视角没有就不再查；查询全失败的当没有
+  assert.deepEqual(await ipv6Hosts(HOST_PROXIES, { fetchImpl }), { hosts: ['v6.example'], unanswered: ['bad.example'] });
+  // 每个视角都要有 IPv6 地址：有的要查完四个视角，一个视角没有就不再查；查询全失败的进 unanswered
   assert.deepEqual([...new Set(asked)].sort(), ['bad.example', 'mixed.example', 'v4.example', 'v6.example']);
   assert.equal(asked.filter((h) => h === 'v6.example').length, 4);
   assert.equal(asked.filter((h) => h === 'v4.example').length, 1);

@@ -27,14 +27,14 @@
 | `dialer-proxy` | `detour`（可指向组，如「AI链式代理」） |
 | `ip-version` | `domain_resolver: { server: "dns-direct", strategy }` |
 | `tfo` / `mptcp` / `interface-name` / `routing-mark` | `tcp_fast_open` / `tcp_multi_path` / `bind_interface` / `routing_mark` |
-| `servername` / `sni`、`skip-cert-verify`、`alpn` | `tls.server_name`、`tls.insecure`、`tls.alpn` |
+| `servername` / `sni`、`skip-cert-verify`、`alpn` | `tls.server_name`、`tls.insecure`、`tls.alpn`；vmess / vless 的 ws（含 httpupgrade）没写 `servername` 时取 Host 头，ALPN 固定 `http/1.1`，trojan 的 ws 没写 `alpn` 时才用 `http/1.1`；tuic 没写时用 `h3`（都同 Mihomo） |
 | `fingerprint`（十六进制整张证书 SHA-256） | `tls.certificate_sha256`（1.15.0-alpha.7 起，base64，只比对叶子证书）；同时有 `ca` / `ca-str` 时不收（sing-box 不许两者并存，启动报错） |
-| `client-fingerprint` | `tls.utls`；有 REALITY 而没写时按 `chrome`（sing-box 的 REALITY 依赖 uTLS） |
+| `client-fingerprint` | `tls.utls`；有 REALITY 而没写时按 `chrome`（sing-box 的 REALITY 依赖 uTLS）；hysteria2 / tuic 走 QUIC，不输出 uTLS 与 REALITY |
 | `reality-opts`、`ech-opts` | `tls.reality`、`tls.ech`（ECH 配置包成 PEM） |
 | `ws-opts`（含 `v2ray-http-upgrade`）、`h2-opts`、`grpc-opts` | `transport` 的 `ws` / `httpupgrade` / `http` / `grpc` |
 | `smux` | `multiplex` |
 | ss `plugin: obfs` / `v2ray-plugin` | `obfs-local` / `v2ray-plugin`，Mihomo 的默认 host `bing.com` 和默认 mux 写明 |
-| hysteria2 `ports`、`hop-interval`、`up`/`down` | `server_ports`、`hop_interval`(`_max`)、`up_mbps`/`down_mbps` |
+| hysteria2 `ports`、`hop-interval`、`up`/`down` | `server_ports`、`hop_interval`(`_max`)、`up_mbps`/`down_mbps`（`up` / `down` 为 0 当没写） |
 | hysteria2 `obfs: gecko`、`obfs-min/max-packet-size`、`bbr-profile` | `obfs.type: gecko`、`obfs.min/max_packet_size`、`bbr_profile`（均 1.14.0 起） |
 | tuic `ip`、`heartbeat-interval`、`reduce-rtt` | `server`（原 server 作 SNI）、`heartbeat`、`zero_rtt_handshake` |
 | anytls `idle-session-*`（秒）、`min-idle-session`、`client-metadata` | `idle_session_*`（时长）、`min_idle_session`、`client_metadata`；`tfo` 丢掉（sing-box 的 anytls 拒绝 `tcp_fast_open`，启动报错） |
@@ -51,7 +51,8 @@
 - vless 的非 vision flow、非 `none` 的 `encryption`；
 - trojan 的 `ss-opts`；tuic v4 `token`；带 TLS 的 socks5；
 - ss 的其他插件（shadow-tls、restls 等）和 sing-box 不支持的加密方式；
-- 无效端口或指纹。
+- 无效端口或指纹；
+- 会让内核拒收整份配置的参数：REALITY 公钥或 short-id 格式不对、ss 2022 密钥不是标准 base64 或长度不符、tuic 的 uuid 无法解析、hysteria2 混淆没有密码、传输 `path` 含非法的百分号转义、`ca` 本地路径、无效的 `ca-str` 或 ECH 配置、ECH 与 REALITY 并存。
 
 **不认识的字段**：值为空（`false`、空串、空对象）时忽略；值非空时不收这个节点，避免悄悄丢掉会改变连接行为的参数。只有 QUIC 窗口、包大小、`benchmark-*` 这类调优字段会被明确忽略（列表见 `TUNING_KEYS`）。
 

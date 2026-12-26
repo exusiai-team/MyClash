@@ -7,7 +7,8 @@ name: 发布规则快照
 # 发布前用 scripts/verify-rules.mjs 校验（内核回读 + 跟线上上一版比数量），任何一步失败都不推送，线上保持原样：
 #   上游抓取失败或 4xx/5xx、内容为空、拿到 HTML、条数不够、转换失败、回读不一致、文件或 provider 消失、条数突降
 # 内容没变化（manifest 与文件集合都相同）就不推送。
-# 每次推送前把线上当前版本存到 rules-previous 分支；手动运行选 restore 即可把两者对调，回到上一版（再选一次就换回来）。
+# 发布时一次原子推送：新快照进 rules，线上当前版本进 rules-previous。手动运行选 restore 即可把两者对调，回到上一版（再选一次就换回来）。
+# restore 同时打 rules-hold 标签：有它时定时发布跳过，免得回滚第二天被覆盖；再 restore 一次或手动 publish 成功后标签删除。
 # 推送用 --force-with-lease：期间 rules 分支被别人改过就失败，不会盖掉别人的结果；同一时间只跑一个（concurrency 排队）。
 # 不部署 Worker：规则只由客户端经 CDN 下载。上游改版导致失败时 GitHub 会发邮件通知。
 on:
@@ -38,8 +39,33 @@ env:
   SING_BOX_VERSION: 1.15.0-beta.1
 
 jobs:
-  publish:
+  gate:
     if: github.event_name == 'schedule' || inputs.action == 'publish'
+    runs-on: ubuntu-latest
+    outputs:
+      hold: ${{ steps.hold.outputs.hold }}
+    steps:
+      # 查不到（网络、鉴权错误）就失败，不当成没有回滚
+      - id: hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          TAG=$(git ls-remote "$REMOTE" refs/tags/rules-hold)
+          if [ -z "$TAG" ]; then
+            echo "hold=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "hold=true" >> "$GITHUB_OUTPUT"
+            if [ "$EVENT" = schedule ]; then
+              echo "::warning::rules 处于回滚状态（有 rules-hold 标签），跳过定时发布；要恢复发布请手动运行 publish 或再 restore 一次"
+            fi
+          fi
+
+  publish:
+    needs: gate
+    if: inputs.action != 'restore' && (github.event_name == 'workflow_dispatch' || needs.gate.outputs.hold == 'false')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -82,7 +108,7 @@ jobs:
           retention-days: 30
       - if: steps.verify.outputs.changed != 'true'
         run: echo "规则没有变化，不发布"
-      - name: 发布（先把线上版本存到 rules-previous，再换成新快照）
+      - name: 发布（新快照进 rules、线上版本进 rules-previous，一次推送）
         if: steps.verify.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -90,9 +116,7 @@ jobs:
         run: |
           set -euo pipefail
           REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if [ -n "$PREV_SHA" ]; then
-            git push --force "$REMOTE" "${PREV_SHA}:refs/heads/rules-previous"
-          fi
+          ROOT=$PWD
           cd rules-new
           git init -q -b rules
           git config user.name 'github-actions[bot]'
@@ -100,9 +124,29 @@ jobs:
           git add -A
           TOTALS=$(node -e "const t=require('./manifest.json').totals;console.log(t.files+' 个文件，'+t.rules+' 条规则')")
           git commit -q -m "chore(rules): 规则快照（$(TZ=Asia/Shanghai date +%F)，${TOTALS}）"
-          # 期间 rules 被别人更新过就失败，不覆盖
-          git push --force-with-lease="rules:${PREV_SHA}" "$REMOTE" rules
+          # 回主 checkout 推送（那里有线上版本的对象）
+          cd "$ROOT"
+          git fetch -q ./rules-new rules
+          REFS=("$(git rev-parse FETCH_HEAD):refs/heads/rules")
+          if [ -n "$PREV_SHA" ]; then
+            REFS+=("+${PREV_SHA}:refs/heads/rules-previous")
+          fi
+          # 期间 rules 被别人更新过就整个失败，两个分支都不动
+          git push --atomic --force-with-lease="rules:${PREV_SHA}" "$REMOTE" "${REFS[@]}"
           echo "::notice::已发布：${TOTALS}；上一版在 rules-previous（${PREV_SHA:-无}）"
+      # 手动发布成功（含没有变化）即解除回滚状态
+      - name: 解除回滚状态
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          TAG=$(git ls-remote "$REMOTE" refs/tags/rules-hold)
+          if [ -n "$TAG" ]; then
+            git push "$REMOTE" ":refs/tags/rules-hold"
+            echo "::notice::已删除 rules-hold，定时发布恢复"
+          fi
 
   restore:
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'restore'
@@ -137,7 +181,17 @@ jobs:
         run: |
           set -euo pipefail
           REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          # 没有 rules-hold 就打上（开始回滚），有就删掉（换回原状）
+          HOLD=$(git ls-remote "$REMOTE" refs/tags/rules-hold | cut -f1)
+          if [ -z "$HOLD" ]; then
+            TAG_REF="${PREV}:refs/tags/rules-hold"
+            NOTE="定时发布已暂停（rules-hold）"
+          else
+            TAG_REF=":refs/tags/rules-hold"
+            NOTE="rules-hold 已删除，定时发布恢复"
+          fi
           git push --atomic "$REMOTE" \
             --force-with-lease="rules:${CUR}" --force-with-lease="rules-previous:${PREV}" \
-            "${PREV}:refs/heads/rules" "${CUR}:refs/heads/rules-previous"
-          echo "::notice::rules 已恢复为 ${PREV}，原版本 ${CUR} 存在 rules-previous"
+            --force-with-lease="refs/tags/rules-hold:${HOLD}" \
+            "${PREV}:refs/heads/rules" "${CUR}:refs/heads/rules-previous" "$TAG_REF"
+          echo "::notice::rules 已恢复为 ${PREV}，原版本 ${CUR} 存在 rules-previous；${NOTE}"

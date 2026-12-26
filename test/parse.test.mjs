@@ -30,6 +30,9 @@ proxies:
   assert.equal(r.skipped, 1);
   assert.deepEqual(r.hosts, { 'node.example': '1.2.3.4' });
   assert.ok(r.dns['proxy-server-nameserver']);
+  // !<str> 标签与 << 合并键不能让整家机场消失
+  const tagged = parseSubscription('x: &b {type: ss, server: a.com, port: 1}\nproxies:\n  - {<<: *b, name: !<str> HK}\n');
+  assert.deepEqual(tagged.proxies, [{ type: 'ss', server: 'a.com', port: 1, name: 'HK' }]);
 });
 
 // 每种支持的协议一条，parseSubscription 与 parseUri 的测试共用
@@ -65,6 +68,11 @@ test('parseUri：ss / vmess / vless / trojan / hysteria2 的字段对应，ss �
   assert.equal(old.password, 'p');
   const obfs = parseUri('ss://' + b64('aes-128-gcm:p') + '@h.com:80/?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dx.com#n');
   assert.deepEqual(obfs['plugin-opts'], { mode: 'http', host: 'x.com' });
+  // 传输认错时节点照样输出、只是连不上
+  const upgrade = parseUri('vless://u@h.com:443?type=httpupgrade&path=%2Fp');
+  assert.equal(upgrade.network, 'ws');
+  assert.equal(upgrade['ws-opts']['v2ray-http-upgrade'], true);
+  assert.equal(parseUri('vless://u@h.com:443?type=kcp'), null);
 });
 
 test('合并：前缀、去重、dialer-proxy 改名、dns/hosts 合并', () => {

@@ -8,6 +8,12 @@ export const RESULT_TTL_SECONDS = 7 * 24 * 3600;
 export const BESTIP_KEY = '_bestip';
 // 本机能用 IPv6 连上的节点（server 的域名有 IPv6 地址）：Worker 打这个标记，公共规划据此组「IPv6」组（不带进输出）
 export const IPV6_ENTRY_KEY = 'myclash-ipv6-entry';
+/** 结果写进 KV 的剩余秒数：从扫描完成时间起算，不给旧结果续期。过期或没有完成时间给 0，否则最少 60（KV 的下限） */
+export function resultTtl(finishedAt, now = Date.now()) {
+  const left = RESULT_TTL_SECONDS - (now - Date.parse(finishedAt)) / 1000;
+  return left > 0 ? Math.max(60, Math.floor(left)) : 0;
+}
+
 // 查节点域名有没有 IPv6 地址：阿里 DoH 的 JSON 接口。机场域名常按地区、运营商给不同的地址
 // （实测良心有 8 个节点的域名北京视角有 IPv6、广东电信视角没有），GitHub Actions 又在海外，
 // 所以不带子网与带国内三家运营商的客户端子网各查一次，每个查得到的视角都有 IPv6 地址才算：
@@ -16,10 +22,14 @@ export const IPV6_ENTRY_KEY = 'myclash-ipv6-entry';
 const DOH_URL = 'https://223.5.5.5/resolve';
 const DOH_SUBNETS = [null, '202.96.128.0/24', '123.125.81.0/24', '211.136.192.0/24']; // 不带、广东电信、北京联通、广东移动
 
-/** 节点 server 里各视角都有 IPv6 地址（AAAA 记录）的域名；IP 地址本身不查（脚本自己认得 IPv6 地址） */
+/**
+ * 节点 server 里各视角都有 IPv6 地址（AAAA 记录）的域名 hosts；所有视角都没查到答案的域名放在 unanswered（由调用方决定沿用旧值）。
+ * IP 地址本身不查（脚本自己认得 IPv6 地址）
+ */
 export async function ipv6Hosts(proxies, { concurrency = 8, fetchImpl = fetch } = {}) {
   const hosts = [...new Set(proxies.map((p) => String(p?.server ?? '')))].filter((h) => h && !h.includes(':') && !/^\d+(\.\d+){3}$/.test(h));
   const found = [];
+  const unanswered = [];
   let next = 0;
   const worker = async () => {
     while (next < hosts.length) {
@@ -36,16 +46,18 @@ export async function ipv6Hosts(proxies, { concurrency = 8, fetchImpl = fetch } 
             missing = true;
             break;
           }
-        } catch {
-          // 这个视角查询失败不算数，看其他视角
+        } catch (err) {
+          // 这个视角不算数，看其他视角；四个都失败会进 unanswered
+          console.warn(`DoH 查询失败：${err?.name ?? 'error'}`);
         }
       }
-      // 至少一个视角答了、答了的都有 IPv6 地址才算；一个都没答成就当没有，不进「IPv6」组
-      if (answered > 0 && !missing) found.push(host);
+      // 至少一个视角答了、答了的都有 IPv6 地址才算
+      if (!answered) unanswered.push(host);
+      else if (!missing) found.push(host);
     }
   };
   await Promise.all(Array.from({ length: concurrency }, worker));
-  return found.sort();
+  return { hosts: found.sort(), unanswered: unanswered.sort() };
 }
 
 /** 合并后的节点里，server 在 ipv6Hosts 名单里的打上 IPV6_ENTRY_KEY，返回打了几个；直接改 proxies */

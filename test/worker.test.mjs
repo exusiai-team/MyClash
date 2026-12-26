@@ -212,11 +212,13 @@ test('best-ip 实测标签：按名称（对不上按指纹）挂给覆写脚本
   const { token } = await (await call(env, 'POST', '/api/subs', { body: { name: 'b', prefixMode: 'none', sources: [{ url }] } })).json();
   const tag = (country_code, usage_type, native, openai) => ({ country_code, usage_type, native, score: 80, risk: null, ai: { openai, claude: 'unknown' } });
   const jpPrint = await fingerprint({ type: 'ss', server: 'jp.node', port: 1, password: 'x' });
+  // 换 TOKEN 只搬还没过期的结果，完成时间要用现在的
+  const finishedAt = new Date().toISOString();
   await env.SUB_STORE.put(
     RESULT_PREFIX + token,
     JSON.stringify({
       scanId: 'clf-1',
-      finishedAt: '2026-11-20T19:41:12Z',
+      finishedAt,
       nodeCount: 3,
       // hk.node 有 IPv6 地址：本机能用 IPv6 连上
       ipv6Hosts: ['hk.node'],
@@ -235,7 +237,7 @@ test('best-ip 实测标签：按名称（对不上按指纹）挂给覆写脚本
   assert.ok(!yaml.load(await get('')).proxies.some((p) => BESTIP_KEY in p));
 
   const body = await get('?format=mihomo');
-  assert.match(body, /^# best-ip 实测：2 \/ 2 个节点按实测标签分组（扫描完成于 2026-11-20T19:41:12Z）$/m);
+  assert.ok(body.split('\n').includes(`# best-ip 实测：2 / 2 个节点按实测标签分组（扫描完成于 ${finishedAt}）`));
   const config = yaml.load(body);
   assert.ok(!config.proxies.some((p) => BESTIP_KEY in p));
   const groups = new Map(config['proxy-groups'].map((g) => [g.name, g.proxies]));
@@ -253,7 +255,18 @@ test('best-ip 实测标签：按名称（对不上按指纹）挂给覆写脚本
   const { token: next } = await (await call(env, 'POST', `/api/subs/${token}/rotate`)).json();
   assert.equal(await env.SUB_STORE.get(RESULT_PREFIX + token), null);
   assert.match(await get('?script=lite', next), /^# best-ip 实测：2 \/ 2 个节点/m);
-  await call(env, 'DELETE', `/api/subs/${next}`);
+  // 搬 best-ip 结果时 KV 写失败：照样换成功、调用者拿得到新 TOKEN，订阅不丢
+  const put = env.SUB_STORE.put;
+  env.SUB_STORE.put = async (key, ...rest) => {
+    if (key.startsWith(RESULT_PREFIX)) throw new Error('KV 写入失败');
+    return put(key, ...rest);
+  };
+  t.mock.method(console, 'error', () => {});
+  const res = await call(env, 'POST', `/api/subs/${next}/rotate`);
+  assert.equal(res.status, 200);
+  const { token: last } = await res.json();
+  assert.equal((await call(env, 'GET', `/api/subs/${last}`)).status, 200);
+  await call(env, 'DELETE', `/api/subs/${last}`);
   assert.equal(env.SUB_STORE.store.size, 1); // 只剩机场订阅缓存
 });
 
@@ -778,7 +791,7 @@ test('显式格式覆盖 UA；没写 format 与 format=auto 一样按 UA 识别�
   }
   assert.equal((await worker.fetch(new Request('https://w.test/script-full.js'), env)).status, 410);
   for (const [query, ua, format] of [
-    ['', 'sing-box/1.15', 'singbox'], ['', 'clash.meta', 'mihomo'], ['', 'Shadowrocket/1', 'shadowrocket'], ['', 'Mozilla/5.0', 'raw'],
+    ['', 'sing-box/1.15', 'singbox'], ['', 'clash.meta', 'mihomo'], ['', 'ClashMetaForAndroid/2.11.1', 'mihomo'], ['', 'Shadowrocket/1', 'shadowrocket'], ['', 'Mozilla/5.0', 'raw'],
     ['?format=raw', 'clash.meta', 'raw'], ['?format=raw', 'sing-box/1.15', 'raw'], ['?format=auto', 'Mozilla/5.0', 'raw'],
     ['?format=auto', 'Mihomo/1.19', 'mihomo'], ['?format=auto', 'clash.meta', 'mihomo'],
     ['?format=raw', 'Shadowrocket', 'raw'], ['?format=auto', 'Shadowrocket/1', 'shadowrocket'],

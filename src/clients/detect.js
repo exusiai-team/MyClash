@@ -18,8 +18,9 @@ export function resolveClient(params, ua = '') {
   if (!requested || requested === 'auto') {
     ua ??= '';
     if (isShadowrocket(ua)) target = 'shadowrocket';
-    else if (/\b(?:sing[- ]?box|SFA|SFI|SFM)\b/i.test(ua)) target = 'singbox';
-    else if (/\b(?:mihomo|clash(?:\.meta|meta|verge)?)\b/i.test(ua)) target = 'mihomo';
+    // sing-box 排在前面；内核名常和客户端名连写（ClashMetaForAndroid、FlClash），Mihomo 不要求词边界
+    else if (/sing[- ]?box|\bSF[AIMT]\b/i.test(ua)) target = 'singbox';
+    else if (/mihomo|clash/i.test(ua)) target = 'mihomo';
     else target = 'raw';
   }
   return { target, requested, retired: script === 'full' };

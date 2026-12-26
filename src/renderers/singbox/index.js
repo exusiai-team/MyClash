@@ -1,5 +1,6 @@
 // sing-box 原生配置入口：先按 sing-box 能力过滤节点，再交给公共规划，最后渲染成 sing-box JSON。
 // 过滤必须在规划之前：规划按节点分组，被剔除的节点不能留在任何组或链式引用里。
+import { filterNodes, noUsableNodes } from '../../core/compat.js';
 import { createPlan } from '../../core/planner.js';
 import { convertNode } from './outbound.js';
 import { renderPlan } from './render.js';
@@ -13,33 +14,10 @@ export { translateRules, parseRule, mergeAdjacentRules } from './rules.js';
  * 免得落地节点被直接暴露）。返回保留的节点与按原因统计的剔除数（只有字段名 / 类型，不含节点内容）。
  */
 export function filterCompatible(proxies) {
-  const list = Array.isArray(proxies) ? proxies : [];
-  const reasons = new Map();
-  const count = (reason) => reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
-  let kept = [];
-  const dropped = new Set();
-  for (const p of list) {
+  return filterNodes(proxies, (p) => {
     const r = convertNode(p);
-    if (r.ok) kept.push(p);
-    else {
-      count(r.reason);
-      if (p && typeof p.name === 'string') dropped.add(p.name);
-    }
-  }
-  // 依赖可能多层，反复剔到稳定
-  for (let changed = true; changed; ) {
-    changed = false;
-    const next = [];
-    for (const p of kept) {
-      if (dropped.has(p['dialer-proxy'])) {
-        dropped.add(p.name);
-        count('dialer-proxy target removed');
-        changed = true;
-      } else next.push(p);
-    }
-    kept = next;
-  }
-  return { kept, skipped: list.length - kept.length, reasons };
+    return r.ok ? null : r.reason;
+  });
 }
 
 /**
@@ -49,9 +27,7 @@ export function filterCompatible(proxies) {
 export default function generateSingbox(config) {
   const { kept, skipped, reasons } = filterCompatible(config?.proxies);
   if (!kept.length) {
-    const summary = [...reasons].map(([reason, n]) => `${reason} ×${n}`).join('，');
-    const total = Array.isArray(config?.proxies) ? config.proxies.length : 0;
-    throw new Error(`sing-box：没有可用的节点（共 ${total} 个${summary ? `；不兼容：${summary}` : ''}）`);
+    throw noUsableNodes('sing-box', Array.isArray(config?.proxies) ? config.proxies.length : 0, reasons);
   }
   const plan = createPlan({ ...config, proxies: kept });
   // sourceNodeCount：规划过滤、标准化、去重后实际输出的订阅节点数（不含内置直连与链式复制品）

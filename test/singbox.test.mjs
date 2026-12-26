@@ -5,6 +5,7 @@ import { LAN_SOURCE_CIDRS } from '../src/policies/lan.js';
 import generateSingbox, { convertNode, filterCompatible, mergeAdjacentRules, parseRule, renderPlan, ruleSetEntries, srsUrl, SRS_BASE_URL, translateRules } from '../src/renderers/singbox/index.js';
 
 const UUID = '00000000-0000-4000-8000-000000000001';
+const PK = 'jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0';
 const ok = (node) => {
   const r = convertNode(node);
   assert.equal(r.ok, true, r.reason);
@@ -29,7 +30,7 @@ test('ss：方法、UDP、obfs 插件默认值写明', () => {
     plugin_opts: 'obfs=tls;obfs-host=bing.com',
     network: 'tcp', // Mihomo 没写 udp: true 就不转发 UDP
   });
-  const uot = ok({ name: 'b', type: 'ss', server: 'b.invalid', port: 1, cipher: '2022-blake3-aes-128-gcm', password: 'k', 'udp-over-tcp': true });
+  const uot = ok({ name: 'b', type: 'ss', server: 'b.invalid', port: 1, cipher: '2022-blake3-aes-128-gcm', password: 'AAAAAAAAAAAAAAAAAAAAAA==', 'udp-over-tcp': true });
   assert.deepEqual(uot.udp_over_tcp, { enabled: true, version: 1 });
   assert.equal(uot.network, undefined);
   const v2 = ok({ name: 'c', type: 'ss', server: 'c.invalid', port: 1, cipher: 'aes-128-gcm', password: 'p', udp: true, plugin: 'v2ray-plugin', 'plugin-opts': { mode: 'websocket', tls: true, path: '/x' } });
@@ -62,7 +63,8 @@ test('vmess / vless：TLS、uTLS、REALITY、传输层与证书指纹', () => {
     enabled: true,
     server_name: 'sni.invalid',
     insecure: true,
-    alpn: ['h2', 'http/1.1'],
+    // 同 Mihomo：ws 的 ALPN 固定 http/1.1
+    alpn: ['http/1.1'],
     certificate_sha256: [Buffer.alloc(32, 0xaa).toString('base64')],
     utls: { enabled: true, fingerprint: 'firefox' },
   });
@@ -72,6 +74,8 @@ test('vmess / vless：TLS、uTLS、REALITY、传输层与证书指纹', () => {
 
   const hu = ok({ name: 'hu', type: 'vmess', server: 'a', port: 80, uuid: UUID, network: 'ws', 'ws-opts': { path: '/u', headers: { Host: 'h' }, 'v2ray-http-upgrade': true } });
   assert.deepEqual(hu.transport, { type: 'httpupgrade', path: '/u', host: 'h' });
+  // 没写 servername 时拿 Host 头当 SNI
+  assert.equal(ok({ name: 'sn', type: 'vless', server: '192.0.2.9', port: 443, uuid: UUID, tls: true, network: 'ws', 'ws-opts': { headers: { Host: 'h.invalid' } } }).tls.server_name, 'h.invalid');
 
   const vl = ok({
     name: 'vl',
@@ -82,9 +86,9 @@ test('vmess / vless：TLS、uTLS、REALITY、传输层与证书指纹', () => {
     flow: 'xtls-rprx-vision',
     tls: true,
     servername: 'www.example.com',
-    'reality-opts': { 'public-key': 'pk', 'short-id': 'ab' },
+    'reality-opts': { 'public-key': PK, 'short-id': 'ab' },
   });
-  assert.deepEqual(vl.tls, { enabled: true, server_name: 'www.example.com', reality: { enabled: true, public_key: 'pk', short_id: 'ab' }, utls: { enabled: true, fingerprint: 'chrome' } });
+  assert.deepEqual(vl.tls, { enabled: true, server_name: 'www.example.com', reality: { enabled: true, public_key: PK, short_id: 'ab' }, utls: { enabled: true, fingerprint: 'chrome' } });
   assert.equal(vl.flow, 'xtls-rprx-vision');
 
   const h2 = ok({ name: 'h2', type: 'vmess', server: 'a', port: 443, uuid: UUID, tls: true, network: 'h2', 'h2-opts': { host: ['x.invalid'], path: '/p' } });
@@ -107,7 +111,7 @@ test('vmess / vless：TLS、uTLS、REALITY、传输层与证书指纹', () => {
     server: 'a.invalid',
     server_port: 443,
     uuid: UUID,
-    tls: { enabled: true, server_name: 's.invalid', utls: { enabled: true, fingerprint: 'chrome' } },
+    tls: { enabled: true, server_name: 's.invalid', utls: { enabled: true, fingerprint: 'chrome' }, alpn: ['http/1.1'] },
     transport: { type: 'ws', path: '/v', headers: { Host: 'h.invalid' } },
   });
 });
@@ -382,7 +386,7 @@ const sampleConfig = () => ({
   proxies: [
     { name: '🇭🇰 香港 01', type: 'ss', server: 'hk.invalid', port: 8388, cipher: 'aes-128-gcm', password: 'p', udp: true, _bestip: 'HK|home' },
     { name: '🇯🇵 日本 01', type: 'vmess', server: '192.0.2.10', port: 443, uuid: U, tls: true, servername: 'jp.invalid', network: 'ws', 'ws-opts': { path: '/ws' }, udp: true, 'myclash-ai-chain': true },
-    { name: '🇺🇸 美国 01', type: 'vless', server: 'us.invalid', port: 443, uuid: U, flow: 'xtls-rprx-vision', tls: true, servername: 'www.example.com', 'reality-opts': { 'public-key': 'pk', 'short-id': '01' }, 'myclash-ipv6-entry': true },
+    { name: '🇺🇸 美国 01', type: 'vless', server: 'us.invalid', port: 443, uuid: U, flow: 'xtls-rprx-vision', tls: true, servername: 'www.example.com', 'reality-opts': { 'public-key': PK, 'short-id': '01' }, 'myclash-ipv6-entry': true },
     { name: '🇸🇬 新加坡 01', type: 'trojan', server: 'sg.invalid', port: 443, password: 'p', sni: 'sg.invalid' },
     { name: '🇹🇼 台湾 01', type: 'hysteria2', server: 'tw.invalid', port: 443, password: 'p', up: 50, down: 100 },
     { name: '🇹🇼 台湾 02 家宽', type: 'tuic', server: 'tw2.invalid', port: 443, uuid: U, password: 'p' },
