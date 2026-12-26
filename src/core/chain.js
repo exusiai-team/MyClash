@@ -39,8 +39,20 @@ export function applyAiChain(nodes, groups, chainGroupNames = []) {
   const chained = [...new Set([...picked, ...sets.flatMap((s) => s.members)])];
   if (!chained.length || !ai) return plain;
 
-  const copyName = (name) => `${AI_CHAIN.prefix}${name}`;
-  const copies = chained.map((n) => ({ ...nodeByName.get(n), name: copyName(n), 'dialer-proxy': AI_CHAIN.relay }));
+  // 订阅节点本身可能就叫「🔗 xx」：复制品撞名时加编号
+  const copyNames = new Map();
+  for (const name of chained) {
+    const base = `${AI_CHAIN.prefix}${name}`;
+    let copy = base;
+    for (let i = 2; nodeByName.has(copy); i++) copy = `${base} ${i}`;
+    copyNames.set(name, copy);
+  }
+  const copyName = (name) => copyNames.get(name);
+  // 复制品经中转组连接，原节点的 ip-version 是对直连说的，不带过去
+  const copies = chained.map((n) => {
+    const { 'ip-version': _, ...rest } = nodeByName.get(n);
+    return { ...rest, name: copyName(n), 'dialer-proxy': AI_CHAIN.relay };
+  });
 
   // 中转组：选项同 AI 组原本的选项，「直连」放最后；默认香港（有的话）
   const relayMembers = [...ai.members.filter((m) => m !== GROUP.DIRECT), GROUP.DIRECT];

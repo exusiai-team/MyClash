@@ -1,8 +1,10 @@
 // Mihomo 渲染器：把公共规划（src/core/planner.js）写成完整的 Mihomo 配置。
 // 运行参数、sniffer、TUN 取自 AIsouler/MyClash 的 Script.js（MIT License, Copyright (c) 2026 AIsouler，
 // 全文见 licenses/AIsouler-MyClash.txt），按本仓库精简版的改动。
+import { filterNodes, noUsableNodes } from '../../core/compat.js';
 import { createPlan } from '../../core/planner.js';
 import { LAN_SOURCE_CIDRS } from '../../policies/lan.js';
+import { checkNode } from './compat.js';
 import { buildDns, HOSTS } from './dns.js';
 import { RULES_BRANCH_BASE_URL } from '../../policies/providers.js';
 
@@ -108,7 +110,7 @@ const SNIFFER = {
   'skip-dst-address': ['10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/4', 'fc00::/7', 'fe80::/10', 'ff00::/8'],
 };
 
-// TUN 对照 mihomo Prerelease-Alpha（alpha-af0c8cd）的文档与源码：
+// TUN 对照 mihomo Prerelease-Alpha（alpha-a7491bf）的文档与源码：
 // - stack: mips 是 mihomo 自研协议栈，v1.19.31 起支持、v1.19.32 起是默认值；更早的内核不认，整份配置解析失败
 // - congestion-controller 只对 mips 栈生效（v1.19.32 起），bbr3 在 mipstack 的可选值里
 // - 不写 endpoint-independent-nat：v1.19.10 起（sing-tun 6649386「Always using endpointIndependentNat」）
@@ -126,8 +128,8 @@ const TUN = {
 };
 
 /** 公共规划 → 完整 Mihomo 配置（只取渲染需要的字段，sourceNodeCount 等元信息不进配置） */
-function renderMihomo(config, plan) {
-  const { dns, providers: dnsProviders } = buildDns(config.dns || {}, plan.nodes);
+function renderMihomo(plan) {
+  const { dns, providers: dnsProviders } = buildDns(plan.sources);
   const inline = inlineRuleRuns(plan.rules, [...Object.keys(plan.providers), ...Object.keys(dnsProviders)]);
   return {
     dns,
@@ -162,20 +164,31 @@ function renderMihomo(config, plan) {
 }
 
 /**
+ * 剔除内核收不下的节点后规划（剔除必须在规划之前，免得组和链式引用里还留着它）。
+ * 一个都没剔时原样交给规划，没有节点时的报错与原来一致
+ */
+function planCompatible(config) {
+  const { kept, skipped, reasons } = filterNodes(config.proxies, checkNode);
+  if (!skipped) return { plan: createPlan(config), skipped };
+  if (!kept.length) throw noUsableNodes('Mihomo', skipped, reasons);
+  return { plan: createPlan({ ...config, proxies: kept }), skipped };
+}
+
+/**
  * 兼容旧 main(config)：输入是合并后的订阅（可带 Worker 的内部元数据），输出完整 Mihomo 配置；不改输入。
  * 没有可用节点或规划自检失败时抛错
  */
 export default function generateMihomo(config) {
-  return renderMihomo(config, createPlan(config));
+  return renderMihomo(planCompatible(config).plan);
 }
 
 /**
- * 同 generateMihomo，另给真实订阅节点数（过滤后、不含 5 个内置直连与 AI 链式复制品），只规划一次。
- * @returns {{ config: object, sourceNodeCount: number }}
+ * 同 generateMihomo，另给剔除的节点数与真实订阅节点数（过滤后、不含 5 个内置直连与 AI 链式复制品），只规划一次。
+ * @returns {{ config: object, skipped: number, sourceNodeCount: number }}
  */
 export function generateMihomoResult(config) {
-  const plan = createPlan(config);
-  return { config: renderMihomo(config, plan), sourceNodeCount: plan.sourceNodeCount };
+  const { plan, skipped } = planCompatible(config);
+  return { config: renderMihomo(plan), skipped, sourceNodeCount: plan.sourceNodeCount };
 }
 
 export { generateMihomo, createPlan };

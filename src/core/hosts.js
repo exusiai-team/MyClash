@@ -3,6 +3,7 @@
 import {
   createDomainMatcher,
   hostSpecificity,
+  isIpAddress,
   isLocalListenDns,
   isSingleLocalListenDns,
   matchDomainPattern,
@@ -10,6 +11,25 @@ import {
   parseListenValue,
   toDnsList,
 } from './dns.js';
+import { SOURCE_KEY, SOURCES_KEY } from './meta.js';
+
+/** 默认就走 TLS、SNI 字段叫 sni 的协议 */
+const SNI_TYPES = new Set(['trojan', 'hysteria', 'hysteria2', 'tuic', 'anytls']);
+
+/** 没写 SNI、ws 没写 Host 头时，内核都拿 server 顶上；server 换掉后要写入原域名，否则会拿新地址去握手 */
+function keepDomain(node, domain) {
+  if (isIpAddress(domain)) return {};
+  const type = String(node.type ?? '').toLowerCase();
+  const out = {};
+  const ws = node['ws-opts'];
+  const hasHost = Object.keys(ws?.headers ?? {}).some((k) => k.toLowerCase() === 'host');
+  if (node.network === 'ws' && !hasHost) out['ws-opts'] = { ...ws, headers: { ...ws?.headers, Host: domain } };
+  if (node.sni || node.servername) return out;
+  if (SNI_TYPES.has(type) || (type === 'http' && node.tls)) out.sni = domain;
+  // 原本就有 Host 头时，内核拿它当 servername
+  else if ((type === 'vless' || type === 'vmess') && node.tls && !(node.network === 'ws' && hasHost)) out.servername = domain;
+  return out;
+}
 
 /**
  * 预建 hosts 索引，返回「域名 → 命中条目」。入参已按 hostSpecificity 降序；
@@ -77,7 +97,7 @@ export function applyHosts(nodes, hosts) {
   return nodes.map((node) => {
     if (typeof node.server !== 'string') return node;
     const server = resolve(node.server);
-    return server === node.server ? node : { ...node, server };
+    return server === node.server ? node : { ...node, server, ...keepDomain(node, node.server) };
   });
 }
 
@@ -99,7 +119,22 @@ export function shouldApplyHosts(dnsConfig, nodes) {
   );
 }
 
-/** 需要时按 hosts 改写节点 server */
+/**
+ * 需要时按 hosts 改写节点 server。带来源元数据时各机场只用自己的 dns / hosts，不串用；
+ * 没有来源的节点用配置顶层的。顺序不变，O(节点数 + hosts 条数·log)
+ */
 export function resolveNodeServers(config, nodes) {
-  return shouldApplyHosts(config.dns, nodes) ? applyHosts(nodes, config.hosts) : nodes;
+  const sources = Array.isArray(config[SOURCES_KEY]) ? config[SOURCES_KEY] : [];
+  const buckets = new Map();
+  for (const node of nodes) {
+    const source = sources[node[SOURCE_KEY]] ?? config;
+    if (!buckets.has(source)) buckets.set(source, []);
+    buckets.get(source).push(node);
+  }
+  const resolved = new Map();
+  for (const [source, own] of buckets) {
+    if (!shouldApplyHosts(source.dns, own)) continue;
+    applyHosts(own, source.hosts).forEach((node, i) => resolved.set(own[i], node));
+  }
+  return nodes.map((node) => resolved.get(node) ?? node);
 }

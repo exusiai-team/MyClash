@@ -25,8 +25,9 @@ export function toShadowrocket(proxies, userinfo) {
     let uri = null;
     try {
       uri = BUILDERS[p.type]?.(p) ?? null;
-    } catch {
-      uri = null;
+    } catch (e) {
+      // 只记类型与异常名：message 可能带节点内容
+      console.warn(`小火箭节点转换失败：type=${p.type} ${e.name}`);
     }
     if (uri) lines.push(uri);
     else skipped++;
@@ -126,7 +127,7 @@ function transport(p) {
       return {};
     case 'ws': {
       const ws = p['ws-opts'] ?? {};
-      return { obfs: 'websocket', path: ws.path, obfsParam: ws.headers?.Host };
+      return { obfs: ws['v2ray-http-upgrade'] ? 'httpupgrade' : 'websocket', path: ws.path, obfsParam: ws.headers?.Host };
     }
     case 'grpc':
       return { obfs: 'grpc', path: p['grpc-opts']?.['grpc-service-name'], host: p.servername ?? p.server };
@@ -154,6 +155,8 @@ function transport(p) {
 // 小火箭自己的 vmess / vless 写法：vmess://BASE64(method:uuid@host:port)?remark=...&tls=1&obfs=websocket&...
 function buildV2ray(type, p) {
   if (!p.uuid) return null;
+  // VLESS Encryption 小火箭链接表达不了，丢掉会连不上
+  if (type === 'vless' && p.encryption && p.encryption !== 'none') return null;
   const net = transport(p);
   if (!net) return null;
   const reality = p['reality-opts'];
@@ -188,6 +191,10 @@ function buildTrojan(p) {
       break;
     case 'ws': {
       const ws = p['ws-opts'] ?? {};
+      if (ws['v2ray-http-upgrade']) {
+        Object.assign(params, transport(p));
+        break;
+      }
       params.plugin = `obfs-local;obfs=websocket;obfs-host=${ws.headers?.Host ?? ''};obfs-uri=${ws.path ?? '/'}`;
       break;
     }

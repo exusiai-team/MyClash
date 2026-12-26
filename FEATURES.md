@@ -22,7 +22,7 @@
 
 | 功能 | 说明 | 位置 |
 | --- | --- | --- |
-| 合并订阅 | 多个机场订阅合成一个链接，节点取并集，流量加总、到期日取最早 | `src/parse.js` |
+| 合并订阅 | 多个机场订阅合成一个链接，节点取并集，流量加总（有限量机场时只加限量的，不限量的不计入）、到期日取最早 | `src/parse.js` |
 | 缓存 | 每个机场一份 KV 缓存，30 分钟内直接用；更旧的才连机场，最多等 2.5 秒，超时先用旧缓存、背景更新 | `src/worker.js` |
 | 代抓缓存 | 机场屏蔽 Cloudflare（HTTP 403）时由 GitHub Actions 每 24 小时代抓，写进 KV | `scripts/refresh-cache.mjs` |
 | 节点留存 | 每个机场可选开启：从订阅里消失的节点保留在 KV，更新订阅时做 TCP 检测，连得上才返回，3 天连不上剔除 | `src/retention.js` |
@@ -36,7 +36,7 @@
 | best-ip 实测标签（传参） | GitHub Actions 每天交 best-ip 实测，结果精简后存 KV `res:<TOKEN>`；输出时按名称（对不上按指纹）给节点挂 `_bestip`，规划读完就删 | `scripts/classify.mjs`、`src/bestip.js`、`src/core/bestip.js` |
 | 自动导入 | 浏览器打开订阅链接或按客户端「首页」跳到管理页并导入 | `src/worker.js`、`public/index.html` |
 | 多种格式 | 输入认得 mihomo / Clash YAML 与 base64 的 ss / vmess / vless / trojan / hysteria2；输出 Mihomo YAML、sing-box JSON（[docs/singbox.md](docs/singbox.md)）、小火箭节点链接、原始订阅 | `src/parse.js`、`src/renderers/` |
-| 节点统计 | 回应标头分开给来源节点、实际输出节点（不含直连与链式复制品）、协议不支持与名称过滤的数量；输出 0 个节点时报错 | `src/worker.js` |
+| 节点统计 | 回应标头分开给来源节点、实际输出节点（不含直连与链式复制品）、目标内核收不下（协议不支持或参数有误）与规划时去掉的数量；输出 0 个节点时报错。Mihomo 与 sing-box 都先逐个检查节点，坏节点只跳过自己，不会让整份配置被拒收（`src/core/compat.js`、`src/renderers/mihomo/compat.js`） | `src/worker.js` |
 | 精简 YAML 输出 | 自带 `dumpYaml`，比 js-yaml 快 4～6 倍，不超过免费方案 10 ms CPU | `src/parse.js` |
 | 保留机场 DNS | 合并结果保留各机场的 `dns` / `hosts`，交给脚本挑出节点域名要用的私有 DNS（见 3.1） | `src/parse.js` |
 
@@ -46,7 +46,7 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 节点清理 | 去掉零宽 / 不可见字符、补地区国旗、去重；剔除名称含「官网、剩余、到期、群…」的信息节点；`dialer-proxy` 指向被改名或删除的节点时自动修正 |
+| 节点清理 | 去掉零宽 / 不可见字符、补地区国旗、去重；剔除名称含「官网、剩余、到期、群…」的信息节点；设置不同但补国旗后重名、或与组名 / 内置策略同名的节点加编号保留；`dialer-proxy` 的目标改名时跟着改，目标不存在、被过滤或成环时整条剔除，不改成直连，以免暴露真实 IP |
 | 地区组 | 香港、日本、美国、新加坡、台湾，按名称正则归组，各带「<地区>-自动选择」 |
 | 倍率组 | 低倍率节点、高倍率节点（按名称里的倍率字样） |
 | 家宽节点组 | 名称含家宽、住宅、原生 IP、ISP 等 |
@@ -72,6 +72,7 @@
 | Apple 组 | 只有全量版有 | 也有 | `addAppleGroup` |
 | Telegram、Steam 组 | 有 | 去掉，流量按其余规则走 | `removeGroups` |
 | NovelAI 组 | 在「AI」组里（category-ai-!cn） | 新增「NovelAI」分流组，排在「AI」前面；域名取自 bett-rules 的 `category-ai-!cn.list`（bett-rules 没有单独的 novelai 规则集），图标 `public/icons/NovelAI.svg` | `addNovelAiGroup` |
+| Google 与 AI 的先后 | Google 在前，Gemini、AI Studio、NotebookLM 等被 google 规则集抢走 | AI 在前，这些走「AI」；小火箭原本就是这个顺序 | — |
 | IPv6 节点组 | 无 | 只看入口：收本机能用 IPv6 连上（server 是 IPv6 地址，或每天从各运营商视角查到域名都有 IPv6 地址）的节点，落地有没有 IPv6 不管；组里的节点设 `ip-version: ipv6`（只用 IPv6 连）。附自动选择组，图标 `public/icons/IPv6.svg` | `addIpv6Group` |
 | 默认选自动选择 | 地区组默认选第一个节点，默认代理默认选第一个地区 | 地区组默认「<地区>-自动选择」，默认代理默认全局「自动选择」 | `defaultToAuto` |
 | 固定组的选项 | 「默认代理」没有「直连」，「漏网之鱼」没有手动 / 自动选择 | 「默认代理」末尾加「直连」，「漏网之鱼」加「手动选择」「自动选择」；默认选择不变（sing-box 相同，小火箭原本就有） | `planGroups` |
@@ -140,7 +141,9 @@ hosts:                               # 上游；本仓库删掉了用不到的 d
 机场订阅自带 DNS 时，上游还会多做两件事（Worker 合并时保留了机场的 `dns` / `hosts`，所以拿得到）：
 
 - `proxy-server-nameserver-policy`：从机场 `dns` 里挑出解析节点域名用的私有 DNS（阿里、腾讯、Google 等公共 DNS 不算），只用在节点域名上；机场 `fake-ip-filter` 里跟节点域名有关的条目原样放进 domain 行为的 inline 规则集 `fakeip-filter-nodes`，在 `fake-ip-filter` 里按 `real-ip` 引用（排在 `MATCH,fake-ip` 前面）
-- 机场 DNS 是本机监听的写法时，直接按机场 `hosts` 改写节点 server
+- 机场 DNS 是本机监听的写法时，直接按机场 `hosts` 改写节点 server；TLS 节点没写 SNI 的，补上原域名
+
+多个机场时（本仓库），每个机场的 `dns` / `hosts` 只用在自己的节点上：机场写的通配域名展开成它自己的节点域名，没有私有 DNS 的机场照旧用阿里、腾讯 DoH。原始订阅（`format=raw`）仍输出合并后的一份 `dns` / `hosts`。
 
 ### 3.2 每种查询用哪个 DNS
 
@@ -208,7 +211,7 @@ Sukka 也拦部分 AI 与 Google 的遥测域名（如 `statsig.anthropic.com`�
 4. `geolocation-cn`、`games_cn`、`games_download_cn`、`synology`、`nvidia_cn`、`apple_cn`、`microsoft_cn` 与几个固定域名 → 直连（上游）
 5. 屏蔽代理 QUIC：非国内目标的 UDP 443 → REJECT（上游规则，默认关闭，本仓库打开）
 6. `huggingface` → 默认代理（本仓库）
-7. 各分流组域名规则（上游）
+7. 各分流组域名规则，依序为 NovelAI、AI、Google、Apple（上游；本仓库把 Google 移到 AI 后面）
 8. `geolocation-!cn` → 默认代理（上游）
 9. `cn` → 直连（本仓库）
 10. `cn_ip`、`private_ip` → 直连（上游）
@@ -229,7 +232,7 @@ Sukka 也拦部分 AI 与 Google 的遥测域名（如 `statsig.anthropic.com`�
 
 | 流程 | 内容 |
 | --- | --- |
-| 发布规则快照（每天 UTC+8 04:30） | 构建 Sukka 规则集与每个规则源的 sing-box `.srs`，内核回读、跟上一版比数量，通过才推到 `rules` 分支；上一版存 `rules-previous`，可手动 restore 回滚（见 README「规则发布」） |
+| 发布规则快照（每天 UTC+8 04:30） | 构建 Sukka 规则集与每个规则源的 sing-box `.srs`，内核回读、跟上一版比数量，通过才推到 `rules` 分支；上一版存 `rules-previous`，可手动 restore 回滚，回滚期间暂停定时发布（见 README「规则发布」） |
 | 代抓订阅缓存（每 24 小时） | 非 Cloudflare IP 代抓机场订阅写进 KV |
 | best-ip 实测节点（每天 UTC+8 03:47） | 每个合并订阅交 best-ip 实测落地标签，写进 KV `res:<TOKEN>` |
 | 测试 | PR 与 `main` 有更新时跑 `pnpm run check`（单元测试与 `wrangler deploy --dry-run`） |

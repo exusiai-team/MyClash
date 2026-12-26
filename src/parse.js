@@ -5,13 +5,17 @@ export const GROUP_NAME = '节点选择';
 
 /**
  * 解析单一订阅内容（mihomo YAML 或 base64 / 纯文本 URI 列表）
- * @returns {{ proxies: object[], dns: object | null, hosts: object | null, skipped: number, duplicates: number }}
+ * error 是整份订阅读不出来的原因（不含订阅内容）
+ * @returns {{ proxies: object[], dns: object | null, hosts: object | null, skipped: number, duplicates: number, error?: string }}
  */
 export function parseSubscription(text) {
   const body = String(text ?? '').replace(/^﻿/, '').trim();
   if (!body) return { proxies: [], dns: null, hosts: null, skipped: 0, duplicates: 0 };
 
-  const parsed = tryParseYaml(body) ?? parseUriList(body);
+  // 报错行号按原文算：trim 掉的前导空行补回来
+  const raw = String(text);
+  const firstLine = raw.slice(0, raw.length - raw.trimStart().length).split('\n').length;
+  const parsed = tryParseYaml(body, firstLine) ?? parseUriList(body);
   const { proxies, duplicates } = dedupeProxies(parsed.proxies);
   return { ...parsed, proxies, duplicates };
 }
@@ -73,14 +77,24 @@ function parseUriList(body) {
   return { proxies, dns: null, hosts: null, skipped };
 }
 
-function tryParseYaml(body) {
+// 有些机场的转换器给字符串打 !<str> 标签、用 << 合并键
+const YAML_SCHEMA = yaml.CORE_SCHEMA.withTags(yaml.mergeTag, yaml.defineScalarTag('str', { resolve: (source) => source }));
+
+const failedYaml = (error) => ({ proxies: [], dns: null, hosts: null, skipped: 0, error });
+
+function tryParseYaml(body, firstLine) {
   let doc;
   try {
-    doc = yaml.load(body);
-  } catch {
-    return null;
+    doc = yaml.load(body, { schema: YAML_SCHEMA });
+  } catch (e) {
+    // 不像 mihomo 配置的交给链接解析；像的要说出坏在哪一行，不带内容
+    if (!/^[ \t]*proxies:/m.test(body)) return null;
+    const line = e?.mark?.line;
+    return failedYaml(Number.isInteger(line) ? `YAML 第 ${line + firstLine} 行解析失败` : 'YAML 解析失败');
   }
   if (!doc || typeof doc !== 'object' || !Array.isArray(doc.proxies)) return null;
+  // 自引用的别名会让后面的递归爆栈；没有锚点（&）就不可能有
+  if (body.includes('&') && hasCycle([doc.proxies, doc.dns, doc.hosts])) return failedYaml('YAML 含有自引用别名');
 
   const proxies = doc.proxies.filter((p) => p && typeof p === 'object' && p.name && p.type);
   return {
@@ -89,6 +103,22 @@ function tryParseYaml(body) {
     hosts: isPlainObject(doc.hosts) ? doc.hosts : null,
     skipped: doc.proxies.length - proxies.length,
   };
+}
+
+// 深度优先找回边，别名共享的子树只走一次。O(节点数) 时间与空间
+function hasCycle(root) {
+  const path = new Set();
+  const done = new Set();
+  const visit = (value) => {
+    if (value === null || typeof value !== 'object' || done.has(value)) return false;
+    if (path.has(value)) return true;
+    path.add(value);
+    if (Object.values(value).some(visit)) return true;
+    path.delete(value);
+    done.add(value);
+    return false;
+  };
+  return visit(root);
 }
 
 function looksLikeUriList(body) {
@@ -153,9 +183,10 @@ function splitFragment(line) {
   return i === -1 ? [line, ''] : [line.slice(0, i), safeDecode(line.slice(i + 1))];
 }
 
-function hostPortName(url, name) {
-  const server = url.hostname.replace(/^\[|\]$/g, '');
-  const port = Number(url.port);
+function hostPortName(url, name, defaultPort) {
+  // 非特殊协议的 URL 不解码主机名，中文域名是百分号编码
+  const server = safeDecode(url.hostname.replace(/^\[|\]$/g, ''));
+  const port = Number(url.port || defaultPort);
   if (!server || !port) throw new Error('missing server/port');
   return { name: name || `${server}:${port}`, server, port };
 }
@@ -221,23 +252,47 @@ function parseSs(line) {
   return proxy;
 }
 
-function applyTransport(proxy, network, { path, host, serviceName }) {
-  const net = network || 'tcp';
-  if (net === 'tcp') return;
+// 各协议 Mihomo 认得的传输（adapter/outbound），其余的当 tcp 输出连不上
+const TRANSPORTS = {
+  vmess: new Set(['tcp', 'ws', 'httpupgrade', 'grpc', 'h2', 'http']),
+  vless: new Set(['tcp', 'ws', 'httpupgrade', 'grpc', 'h2', 'http', 'xhttp']),
+  trojan: new Set(['tcp', 'ws', 'httpupgrade', 'grpc']),
+};
+
+/** 分享链接的 type 与伪装类型 → 传输名；type=http 是 h2，tcp 加 http 伪装才是 Mihomo 的 http */
+function transportName(type, headerType) {
+  const net = String(type || 'tcp').toLowerCase();
+  if (net === 'tcp' || net === 'raw') return String(headerType).toLowerCase() === 'http' ? 'http' : 'tcp';
+  return net === 'http' ? 'h2' : net;
+}
+
+/** 写入传输参数，不支持的传输返回 null（整个节点计入 skipped） */
+function applyTransport(proxy, net, { path, host, serviceName, mode }) {
+  if (!TRANSPORTS[proxy.type].has(net)) return null;
+  if (net === 'tcp') return proxy;
   proxy.network = net;
-  if (net === 'ws') {
-    proxy['ws-opts'] = { path: path || '/', ...(host ? { headers: { Host: host } } : {}) };
+  if (net === 'ws' || net === 'httpupgrade') {
+    proxy.network = 'ws';
+    proxy['ws-opts'] = {
+      path: path || '/',
+      ...(host ? { headers: { Host: host } } : {}),
+      ...(net === 'httpupgrade' ? { 'v2ray-http-upgrade': true } : {}),
+    };
   } else if (net === 'grpc') {
     proxy['grpc-opts'] = { 'grpc-service-name': serviceName || path || '' };
   } else if (net === 'h2') {
     proxy['h2-opts'] = { path: path || '/', ...(host ? { host: [host] } : {}) };
   } else if (net === 'http') {
     proxy['http-opts'] = { path: [path || '/'], ...(host ? { headers: { Host: [host] } } : {}) };
+  } else {
+    proxy['xhttp-opts'] = { path: path || '/', ...(host ? { host } : {}), ...(mode ? { mode } : {}) };
   }
+  return proxy;
 }
 
-// vmess://BASE64(JSON)
+// vmess://BASE64(JSON)，或跟 vless 同写法的 vmess://uuid@host:port?...
 function parseVmess(line) {
+  if (line.includes('@')) return parseVless(line, 'vmess');
   const json = JSON.parse(decodeBase64(line.slice('vmess://'.length)) ?? '');
   const port = Number(json.port);
   if (!json.add || !port || !json.id) return null;
@@ -257,8 +312,7 @@ function parseVmess(line) {
     if (json.alpn) proxy.alpn = String(json.alpn).split(',');
     if (json.fp) proxy['client-fingerprint'] = json.fp;
   }
-  applyTransport(proxy, json.net, { path: json.path, host: json.host, serviceName: json.path });
-  return proxy;
+  return applyTransport(proxy, transportName(json.net, json.type), { path: json.path, host: json.host, serviceName: json.path });
 }
 
 function applyTlsParams(proxy, p, sniKey) {
@@ -273,30 +327,40 @@ function applyTlsParams(proxy, p, sniKey) {
   }
 }
 
+const linkTransport = (proxy, p) =>
+  applyTransport(proxy, transportName(p.get('type'), p.get('headerType')), {
+    path: p.get('path'),
+    host: p.get('host'),
+    serviceName: p.get('serviceName'),
+    mode: p.get('mode'),
+  });
+
 // vless://uuid@host:port?security=tls|reality&type=ws&...#name
-function parseVless(line) {
+function parseVless(line, type = 'vless') {
   const [main, name] = splitFragment(line);
-  const url = new URL(main.replace(/^vless:/i, 'x:'));
+  const url = new URL(main.replace(/^[a-z]+:/i, 'x:'));
   const p = url.searchParams;
   const security = p.get('security') || 'none';
   const proxy = {
     ...hostPortName(url, name),
-    type: 'vless',
+    type,
     uuid: safeDecode(url.username),
     udp: true,
   };
   if (!proxy.uuid) return null;
-  if (p.get('flow')) proxy.flow = p.get('flow');
+  const encryption = p.get('encryption');
+  if (type === 'vmess') {
+    proxy.alterId = 0;
+    proxy.cipher = encryption || 'auto';
+  } else {
+    if (p.get('flow')) proxy.flow = p.get('flow');
+    if (encryption && encryption !== 'none') proxy.encryption = encryption;
+  }
   if (security === 'tls' || security === 'reality') {
     proxy.tls = true;
     applyTlsParams(proxy, p, 'servername');
   }
-  applyTransport(proxy, p.get('type'), {
-    path: p.get('path'),
-    host: p.get('host'),
-    serviceName: p.get('serviceName'),
-  });
-  return proxy;
+  return linkTransport(proxy, p);
 }
 
 // trojan://password@host:port?sni=...&type=ws#name
@@ -307,38 +371,39 @@ function parseTrojan(line) {
   const proxy = {
     ...hostPortName(url, name),
     type: 'trojan',
-    password: safeDecode(url.username),
+    password: safeDecode(url.password ? `${url.username}:${url.password}` : url.username),
     udp: true,
   };
   if (!proxy.password) return null;
   applyTlsParams(proxy, p, 'sni');
-  applyTransport(proxy, p.get('type'), {
-    path: p.get('path'),
-    host: p.get('host'),
-    serviceName: p.get('serviceName'),
-  });
-  return proxy;
+  return linkTransport(proxy, p);
 }
 
 // hysteria2://auth@host:port?sni=...&obfs=salamander&obfs-password=...#name
+// 端口可省略（443），也可以写成范围 443,20000-30000（跳跃端口，port 取第一个）
 function parseHysteria2(line) {
   const [main, name] = splitFragment(line);
-  const url = new URL(main.replace(/^(hysteria2|hy2):/i, 'x:'));
+  // URL 不认端口范围，先摘出来
+  const range = main.match(/^([^:]+:\/\/[^/?#]*:)(\d+)([,-][\d,-]*)(?=[/?#]|$)/);
+  const single = range ? range[1] + range[2] + main.slice(range[0].length) : main;
+  const url = new URL(single.replace(/^(hysteria2|hy2):/i, 'x:'));
   const p = url.searchParams;
   const password = safeDecode(url.password ? `${url.username}:${url.password}` : url.username);
   const proxy = {
-    ...hostPortName(url, name),
+    ...hostPortName(url, name, 443),
     type: 'hysteria2',
     password,
   };
   if (!password) return null;
   if (p.get('sni')) proxy.sni = p.get('sni');
   if (truthy(p.get('insecure'))) proxy['skip-cert-verify'] = true;
-  if (p.get('obfs')) {
+  // none 是不混淆，写进配置 Mihomo 会拒收整份
+  if (p.get('obfs') && p.get('obfs') !== 'none') {
     proxy.obfs = p.get('obfs');
     if (p.get('obfs-password')) proxy['obfs-password'] = p.get('obfs-password');
   }
-  if (p.get('mport')) proxy.ports = p.get('mport');
+  const ports = p.get('mport') || (range ? range[2] + range[3] : '');
+  if (ports) proxy.ports = ports;
   return proxy;
 }
 
@@ -479,6 +544,8 @@ export function parseUserinfo(value) {
     const n = Number(v);
     if (Object.hasOwn(info, k) && Number.isFinite(n) && n > 0) info[k] = n;
   }
+  // 超过 9999 年的到期日当没有：toISOString 会抛错
+  if (info.expire > 253402300799) info.expire = 0;
   return info;
 }
 
@@ -493,19 +560,23 @@ export function isExhausted(info) {
 }
 
 /**
- * 加总多个 subscription-userinfo header：流量相加，到期日取最早的
+ * 加总多个 subscription-userinfo header：流量相加，到期日取最早的。
+ * 有限量的机场时只加限量的（不限量的用量混进来会显示超额）
  */
 export function sumUserinfo(values) {
   const infos = values.map(parseUserinfo).filter(Boolean);
   if (infos.length === 0) return null;
-  const sum = (k) => infos.reduce((n, info) => n + info[k], 0);
+  const limited = infos.filter((info) => info.total > 0);
+  const counted = limited.length ? limited : infos;
+  const sum = (k) => counted.reduce((n, info) => n + info[k], 0);
   const expires = infos.map((info) => info.expire).filter((e) => e > 0);
   const expire = expires.length ? Math.min(...expires) : 0;
   return `upload=${sum('upload')}; download=${sum('download')}; total=${sum('total')}; expire=${expire}`;
 }
 
 export function dumpConfig(config, comments = []) {
-  const header = comments.map((c) => `# ${c}`).join('\n');
+  // 注释里的换行等控制字符会跳出注释，让整份 YAML 失效甚至多出顶层键
+  const header = comments.map((c) => `# ${String(c).replace(/[\x00-\x1f\x7f-\x9f\u{2028}\u{2029}]+/gu, ' ')}`).join('\n');
   const body = dumpYaml(config);
   return header ? `${header}\n${body}` : body;
 }

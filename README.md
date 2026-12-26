@@ -58,16 +58,16 @@ fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。�
 
 | 订阅链接 | 输出 | 适用 |
 | --- | --- | --- |
-| `/sub/<TOKEN>?format=mihomo` | Mihomo YAML 完整配置（分组、规则、DNS、TUN；写法只对照 `config/engines.json` 的 Mihomo Prerelease-Alpha，不兼顾正式版内核：客户端请用 Prerelease-Alpha 内核，正式版内核不再测试、不保证能用） | Clash Verge Rev、Mihomo Party、FlClash、Bettbox 等；分流组：Google、NovelAI、AI、Apple、AdBlock |
+| `/sub/<TOKEN>?format=mihomo` | Mihomo YAML 完整配置（分组、规则、DNS、TUN；写法只对照 `config/engines.json` 的 Mihomo Prerelease-Alpha，不兼顾正式版内核：客户端请用 Prerelease-Alpha 内核，正式版内核不再测试、不保证能用） | Clash Verge Rev、Mihomo Party、FlClash、Bettbox 等；分流组：NovelAI、AI、Google、Apple、AdBlock |
 | `/sub/<TOKEN>?format=singbox` | sing-box JSON 完整配置（只对照 `config/engines.json` 的 sing-box 预发布版，不兼顾更早的内核：正式版 1.14.x 遇到带 `fingerprint` 的节点会整份 FATAL，见 [docs/singbox.md](docs/singbox.md)） | sing-box 官方客户端（SFA / SFI / SFM）；转换规则与限制见 [docs/singbox.md](docs/singbox.md) |
 | `/sub/<TOKEN>?format=shadowrocket` | 小火箭的 base64 节点链接 | iPhone 小火箭，分流另导入 `/shadowrocket.conf`，见下方「iPhone：小火箭」 |
 | `/sub/<TOKEN>?format=raw` | 只合并节点的 YAML（原本的样子） | 想在客户端自己加脚本覆写（`/script.js`）时用；best-ip 每天来拿的节点也是这份 |
-| `/sub/<TOKEN>?format=auto` | 按 User-Agent：小火箭 → 小火箭格式，sing-box → JSON，Mihomo / Clash → YAML，其他（含浏览器）→ 原始订阅 | 同一个链接给多种客户端；管理页默认生成这种链接 |
+| `/sub/<TOKEN>?format=auto` | 按 User-Agent：小火箭 → 小火箭格式，含 `sing-box` 或 `SFA` / `SFI` / `SFM` / `SFT` → JSON，含 `mihomo` 或 `clash`（如 ClashMetaForAndroid、FlClash）→ YAML，其他（含浏览器）→ 原始订阅 | 同一个链接给多种客户端；管理页默认生成这种链接 |
 | `/sub/<TOKEN>`（不带参数） | 与 `?format=auto` 相同 | 最短的写法。**旧的无参数链接在 Mihomo / sing-box 客户端里会改拿完整配置**；要原始订阅请改成 `?format=raw` |
 
 > 完整配置（Mihomo / sing-box）的链接，**客户端就不要再加脚本覆写**，否则会覆写两次。
 > 旧链接 `?script=lite` 等同 `format=mihomo`；全量版已停用，`?script=full` 也改给 Mihomo 精简配置（回应标头带 `X-MyClash-Migration`），`/script-full.js` 返回 410。
-> 回应标头 `X-MyClash-Source-Nodes` / `X-MyClash-Nodes` / `X-MyClash-Skipped` / `X-MyClash-Filtered` 分别是来源节点、实际输出的机场节点（不含内置直连与链式复制品）、目标客户端不支持而跳过的、按名称过滤（信息节点、重名）的节点数；输出 0 个节点时返回错误，客户端保留上次的配置。
+> 回应标头 `X-MyClash-Source-Nodes` / `X-MyClash-Nodes` / `X-MyClash-Skipped` / `X-MyClash-Filtered` 分别是来源节点、实际输出的机场节点（不含内置直连与链式复制品）、目标客户端收不下而跳过的（协议不支持，或参数有误会让内核拒收整份配置）、规划时去掉的（信息节点、完全重复、`dialer-proxy` 前置不可用）节点数；输出 0 个节点时返回错误，客户端保留上次的配置。
 
 哪些功能来自上游、哪些是本仓库加的，以及完整的 DNS、规则集与规则顺序，见 [FEATURES.md](FEATURES.md)。分组与规则由 `src/core/planner.js` 统一规划，各格式的渲染器（`src/renderers/`）只做写法转换。
 
@@ -79,6 +79,7 @@ fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。�
 - 用 [bett-rules](https://github.com/appshubcc/bett-rules) 的 `huggingface` 规则集把 HuggingFace 从「AI」组分出来，改走「默认代理」
 - 去掉原版的「Telegram」「Steam」分流组，这些流量按其余规则走（一般是「默认代理」）；不再提供全量版
 - 新增「NovelAI」分流组，排在「AI」前面：bett-rules 没有单独的 novelai 规则集，从「AI」组用的 `category-ai-!cn.list` 挑出 NovelAI 的域名（目前是 `+.novelai.net`）写成规则（`src/policies/services.js`）
+- 「Google」排在「AI」后面（原版在前面）：google 规则集含整个 `google.com`、`googleapis.com`，排前面会抢走 Gemini、AI Studio、NotebookLM，这些就到不了「AI」组
 - 「AI」组默认选「台湾」（原版为「美国」），订阅里没有台湾节点时选「美国」，都没有才由客户端退回第一项
 - 分流组都加上「直连」选项（原版只有 Apple、Steam 等少数几个），AdBlock 除外
 - AI 链式代理：Worker 传入的节点与整组各复制一份，经新增的「AI链式代理」组中转，原节点不动，见下方「AI 链式代理」
@@ -87,7 +88,7 @@ fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。�
   Sukka 只发布文本清单，规则快照构建时用 mihomo 转成 mrs 规则集 `rules/sukka-reject.mrs`（约 1.4 MB，清单原文有 3 MB），放在 `rules` 分支；客户端跟其他规则集一样经 CDN 下载、每天更新，不必重新拉订阅。
   Sukka 另有 mrs 放不下的关键词、通配、IP 规则（`non_ip/reject`）与 PCDN 清单（`non_ip/reject-no-drop`）：其中的纯域名也并进上面的 mrs，其余放进 classical 规则集 `rules/sukka-reject-classical.txt`（规则带 `no-resolve`）。推送 SDK 清单 `reject-drop` 不取，免得国内 App 收不到通知。
   清单比 `category-ads` 激进，碰到误杀可在 AdBlock 组改选 `PASS`（连同广告规则一起放行）
-- 新增「IPv6」节点组：本机用 IPv6 连节点时用，只看入口，收本机能用 IPv6 连上的节点：server 本身是 IPv6 地址，或 server 的域名有 IPv6 地址（GitHub Actions 每天随实测用阿里 DoH 查，机场域名常按地区给不同地址，所以不带子网与带电信、联通、移动网段各查一次、查得到的视角都有 IPv6 地址才算（只在部分地区有的不算，免得你那边的 DNS 不给 IPv6 地址时连不上），结果存在 `res:<TOKEN>` 的 `ipv6Hosts`）。
+- 新增「IPv6」节点组：本机用 IPv6 连节点时用，只看入口，收本机能用 IPv6 连上的节点：server 本身是 IPv6 地址，或 server 的域名有 IPv6 地址（GitHub Actions 每天随实测用阿里 DoH 查，机场域名常按地区给不同地址，所以不带子网与带电信、联通、移动网段各查一次、查得到的视角都有 IPv6 地址才算（只在部分地区有的不算，免得你那边的 DNS 不给 IPv6 地址时连不上），没查到答案的域名沿用上次的结论，结果存在 `res:<TOKEN>` 的 `ipv6Hosts`）。
   节点落地有没有 IPv6 不管（名称写「(IPv6)」的专线节点多半只有 IPv4 落地，也会进来），所以目标是 IPv6 地址的连接不特地分到这个组，照常按规则走。
   组里的节点设 `ip-version: ipv6`，本机只用 IPv6 连节点，连不上就测速失败、不退回 IPv4；节点名称不变（不改名就复制不了，所以直接设在节点上，它们在其他组里也只用 IPv6）。
   `src/policies/regions.js` 里 `IPV6_CLASS` 的 `ipVersion` 改成 `'ipv6-prefer'` 就是 IPv6 优先、连不上退回 IPv4。节点同时保留在原地区组，附「IPv6-自动选择」，图标为本仓库仿上游风格画的 `public/icons/IPv6.svg`（上游没有 IPv6 图标），并加进「默认代理」、各分流组与「漏网之鱼」；订阅里没有 IPv6 节点就不生成
@@ -119,7 +120,7 @@ GitHub Actions「发布规则快照」（`.github/workflows/sync-rules.yml`，�
 - `singbox/<规则源 ID>.srs`：规划里每个规则源一份 sing-box 二进制规则集，内容由同一份 mrs 经 mihomo 解码后转换，与 Mihomo 加载的一致
 - `manifest.json`：每个文件的大小、SHA-256、规则条数与内核版本
 
-发布的防护：上游抓取失败、拿到 HTML 或空内容、条数不够、转换或内核回读不一致、文件消失、条数比上一版突降（阈值见 `scripts/rules/constants.mjs`）任一发生就不推送，线上保持原样；内容没变化不推送；推送用 `--force-with-lease`，期间 `rules` 被改过就失败。每次推送前把线上当前版本存到 `rules-previous` 分支，每次构建的快照另存为 Actions artifact 30 天。CI 下载固定版本的官方 mihomo 正式版与 sing-box（版本见 `scripts/rules/constants.mjs`），版本不符直接失败。mihomo 正式版只是构建 .mrs 的工具：Prerelease-Alpha 每次更新都替换整批下载文件，CI 钉不住；同一份规则它与正式版转出的 mrs 字节相同。生成的配置只对照 `config/engines.json` 的 Mihomo Prerelease-Alpha 与 sing-box 预发布版，在本机用 `verify:config` 校验。
+发布的防护：上游抓取失败、拿到 HTML 或空内容、条数不够、转换或内核回读不一致、文件消失、条数比上一版突降（阈值见 `scripts/rules/constants.mjs`）任一发生就不推送，线上保持原样；内容没变化不推送；推送用 `--force-with-lease`，期间 `rules` 被改过就失败。新快照进 `rules`、线上当前版本进 `rules-previous`，两个分支一次原子推送，要么都更新要么都不动；每次构建的快照另存为 Actions artifact 30 天。CI 下载固定版本的官方 mihomo 正式版与 sing-box（版本见 `scripts/rules/constants.mjs`），版本不符直接失败。mihomo 正式版只是构建 .mrs 的工具：Prerelease-Alpha 每次更新都替换整批下载文件，CI 钉不住；同一份规则它与正式版转出的 mrs 字节相同。生成的配置只对照 `config/engines.json` 的 Mihomo Prerelease-Alpha 与 sing-box 预发布版，在本机用 `verify:config` 校验。
 
 **首发**（第一次部署这个版本时做一次）：
 
@@ -131,7 +132,7 @@ GitHub Actions「发布规则快照」（`.github/workflows/sync-rules.yml`，�
 
 **回滚**：
 
-- 规则：**Actions → 发布规则快照 → Run workflow**，`action` 选 `restore`，把 `rules` 与 `rules-previous` 对调（新格式快照先做结构校验；首发后的上一版是旧格式，没有 `singbox/`，会直接恢复并给出警告，此时 sing-box 规则集又会缺失）；再运行一次就换回来
+- 规则：**Actions → 发布规则快照 → Run workflow**，`action` 选 `restore`，把 `rules` 与 `rules-previous` 对调（新格式快照先做结构校验；首发后的上一版是旧格式，没有 `singbox/`，会直接恢复并给出警告，此时 sing-box 规则集又会缺失）；再运行一次就换回来。回滚后会打 `rules-hold` 标签暂停定时发布，免得第二天被覆盖；再 `restore` 一次，或手动 `publish` 成功后解除
 - Worker：Cloudflare → Workers → myclash → 部署，回滚到上一版；KV 的订阅记录格式没变，新旧版本可以互相回滚
 
 管理页「客户端怎么用」下方显示规则最后一次更新（`rules` 分支 `manifest.json` 的提交）与最近一次执行结果（成功 / 失败 / 执行中，点时间可打开 GitHub 查看），设了 `GITHUB_TOKEN` 时还可按「更新规则」。在本机（`localhost` / `127.0.0.1`）打开的管理页不读这项状态，也不显示触发线上任务的按钮。
@@ -188,12 +189,12 @@ AI链式代理（默认选香港）
 GitHub Actions 每天（UTC+8 03:47，在代抓缓存之后）把每个合并订阅不覆写的节点内联交给 best-ip 的 `/api/v1/classify` 实测
 （不交出带 TOKEN 的订阅链接），一个订阅扫完再交下一个；节点设置没变、20 小时内测过的直接复用，不重测。
 结果只留测到落地 IP 的节点与分组用得到的字段（落地国家、usage_type、原生、健康分、风险、AI 可用性），写进 KV 的 `res:<TOKEN>`，保留 7 天；
-扫描失败时改用 best-ip 上这个订阅最近一次成功的结果。Worker 生成配置前按节点名称（逐字一致）对上结果，对不上的再按节点指纹（`type|server|port|uuid 或 password` 的 SHA-256 前 16 位，机场改名也认得），给节点挂 `_bestip` 标签，输出的配置不会带着它：
+扫描失败时改用 best-ip 上这个订阅最近一次成功的结果（不覆盖 KV 里更新的，有效期按扫描完成时间算，不续期）；一个节点都没测通时保留旧结果。Worker 生成配置前按节点名称（逐字一致）对上结果，对不上的再按节点指纹（`type|server|port|uuid 或 password` 的 SHA-256 前 16 位，机场改名也认得），给节点挂 `_bestip` 标签，输出的配置不会带着它：
 
 - 地区组：实测落地国家与名称推断的地区不同时以实测为准（名称写香港、实测落地日本的节点放进「日本」）；落在五个地区以外的归到「其他节点」
 - 家宽节点组：名称命中，或实测为住宅（`residential`）、移动网络（`mobile`）；名称写了家宽但实测是机房（`hosting`）的拿掉
 - 没有标签的节点（还没扫过、没测到落地 IP、客户端自己套 `/script.js`）照旧只看名称；三条规则可在 `src/core/bestip.js` 的 `BESTIP_OPTIONS` 关掉
-- 配置开头注释 `# best-ip 实测：N / M 个节点按实测标签分组（扫描完成于 …）`；换 TOKEN 时标签跟着搬，删除订阅时一起删
+- 配置开头注释 `# best-ip 实测：N / M 个节点按实测标签分组（扫描完成于 …）`；换 TOKEN 时还没过期的标签跟着搬（搬失败不影响换 TOKEN，下次实测会补上），删除订阅时一起删
 
 ## iPhone：小火箭
 
@@ -312,7 +313,7 @@ LocalSend 先用 UDP 组播（`224.0.0.167:53317`）广播自己，收到的一�
 - **抓取失败**：失败且无缓存、已到期或流量用完的机场会被跳过并在配置开头注释原因
   （`# [名称] 失败：…`、`# [名称] 已屏蔽：订阅已于 2026-10-01 到期`、`# [名称] 已屏蔽：流量已用完（50.0 GB / 50.0 GB）`）；
   全部跳过时返回错误，客户端保留上次的配置。
-- 合并结果**不含** `proxy-providers`（脚本会报错），保留各机场的 `dns` / `hosts`。
+- 合并结果**不含** `proxy-providers`（脚本会报错），保留各机场的 `dns` / `hosts`；完整配置里每个机场的 DNS 与 `hosts` 只用在它自己的节点上。
 - 订阅内容由自带的精简 YAML 输出（`src/parse.js` 的 `dumpYaml`，节点一行一个）：比 js-yaml 快 4～6 倍，避免超过 Workers 免费方案每次请求 10 ms 的 CPU 时间。
 - **免费额度**个人使用绰绰有余：
 
@@ -322,14 +323,17 @@ LocalSend 先用 UDP 组播（`224.0.0.167:53317`）广播自己，收到的一�
   | KV 读取 | 10 万次 | 每次更新读订阅 1 次，加每个机场的缓存各 1 次 |
   | KV 写入 | 1000 次 | 添加、编辑、换 TOKEN；机场缓存每个机场最多每 30 分钟 1 次，加代抓每次每个机场 1 次；开了节点留存且有旧节点要检测的机场，每次更新订阅 1 次 |
 
-  没人使用的旧订阅只占 KV 约 1 KB，不消耗请求。唯一可能超额的是链接外流被大量请求：超额后当天请求失败（台湾时间 08:00 重置，免费方案不会扣款），
-  客户端保留上次的配置；按「换 TOKEN」即可止血。实际用量可在 Cloudflare → Workers → myclash → 指标查看。
+  没人使用的旧订阅只占 KV 约 1 KB，不消耗请求。可能超额的情况有两种，都是当天请求失败（台湾时间 08:00 重置，免费方案不会扣款），客户端保留上次的配置：
+  - 链接外流被大量请求：按「换 TOKEN」即可止血。
+  - Worker 地址外流：添加订阅（`POST /api/subs`）不需要任何凭据，知道地址的人就能反复添加，用完每天 1000 次 KV 写入，换 TOKEN 挡不住，目前也没有内建防护，不要公开 Worker 地址。
+
+  实际用量可在 Cloudflare → Workers → myclash → 指标查看。
 
 ## 自动化
 
 | 项目 | 时间 | 内容 |
 | --- | --- | --- |
-| 代抓订阅缓存 | 每 24 小时，或管理页触发 | `.github/workflows/refresh-cache.yml` |
+| 代抓订阅缓存 | 每 24 小时，或管理页触发 | `.github/workflows/refresh-cache.yml`，抓不到的机场在日志里按序号给警告，全部抓不到时任务失败 |
 | best-ip 实测节点 | 每天 UTC+8 03:47 | `.github/workflows/classify.yml`，没设 `BESTIP_SERVICE_TOKEN` 就跳过 |
 | 测试 | PR 与 `main` 有更新时（只改文档不跑） | `pnpm run check`：单元测试 + `wrangler deploy --dry-run` |
 | 发布规则快照 | 每天 UTC+8 04:30，或手动 | `.github/workflows/sync-rules.yml`，见上方「规则发布」 |

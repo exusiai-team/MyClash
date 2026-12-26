@@ -634,8 +634,9 @@ export function manualCopy(text, what) {
 (() => {
   const $ = (id) => document.getElementById(id);
   const store = {
-    get(k) { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
-    set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+    get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { console.warn('读取浏览器存储失败', e); return ''; } },
+    // 返回是否写成功（无痕模式、配额满时会失败）
+    set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { console.warn('写入浏览器存储失败', e); return false; } },
   };
   const smooth = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 
@@ -700,10 +701,17 @@ export function manualCopy(text, what) {
 
   // --- 这个浏览器生成或导入过的 TOKEN，与每个订阅选的客户端 ---
   function getTokens() {
-    try { return JSON.parse(store.get('tokens') || '[]'); } catch { return []; }
+    try { return JSON.parse(store.get('tokens') || '[]'); } catch (e) { console.warn('浏览器里的 TOKEN 清单损坏', e); return []; }
   }
-  function saveTokens(list) { store.set('tokens', JSON.stringify([...new Set(list)])); }
-  function addToken(t) { saveTokens([t, ...getTokens()]); }
+  function saveTokens(list) { return store.set('tokens', JSON.stringify([...new Set(list)])); }
+  function addToken(t) { return saveTokens([t, ...getTokens()]); }
+  // TOKEN 没记住就再也找不回来：报错，并弹出链接让用户自己保存
+  function ensureRemembered(ok, token, mode = 'auto') {
+    if (ok) return true;
+    toast('浏览器存储写入失败，请自己保存订阅链接', 'err');
+    manualCopy(subUrl(token, mode), '订阅链接（浏览器没记住，请自己保存）');
+    return false;
+  }
   function removeToken(t) { saveTokens(getTokens().filter((x) => x !== t)); }
 
   const MODES = [['auto', '自动识别'], ['mihomo', 'Mihomo'], ['singbox', 'sing-box'], ['shadowrocket', '小火箭'], ['raw', '原始订阅']];
@@ -788,11 +796,19 @@ export function manualCopy(text, what) {
     </article>`;
   }
 
+  let listSeq = 0;
   async function loadList() {
+    const seq = ++listSeq;
     const tokens = getTokens();
-    // 一次请求查完所有 TOKEN；查不到的（已删除或已更换）从清单移除
-    const items = tokens.length ? (await api('POST', '/subs/lookup', { tokens })).items : [];
-    saveTokens(items.map((it) => it.token));
+    // 每 50 个一批查（Worker 的上限）；任一批失败就整个抛错，清单原样保留
+    const batches = [];
+    for (let i = 0; i < tokens.length; i += 50) batches.push(tokens.slice(i, i + 50));
+    const items = (await Promise.all(batches.map((batch) => api('POST', '/subs/lookup', { tokens: batch })))).flatMap((r) => r.items);
+    // 只移除查过又没找到的（已删除或已更换）；查询期间新导入的不受影响
+    const found = new Set(items.map((it) => it.token));
+    const missing = new Set(tokens.filter((t) => !found.has(t)));
+    if (missing.size && !saveTokens(getTokens().filter((t) => !missing.has(t)))) toast('浏览器存储写入失败，失效的 TOKEN 没能移除', 'err');
+    if (seq !== listSeq) return;
     $('count').textContent = items.length || '';
     $('list').innerHTML = items.length ? items.map(itemHtml).join('') : `<div class="empty">
       <span class="logo">${icon('merge')}</span>
@@ -812,10 +828,12 @@ export function manualCopy(text, what) {
     try {
       const { name } = await api('GET', '/subs/' + m[0]);
       const existed = getTokens().includes(m[0]);
-      addToken(m[0]);
+      const stored = addToken(m[0]); // 已在清单里也要调：挪到最前
+      const ok = existed || ensureRemembered(stored, m[0], mode || 'auto');
       if (mode) setMode(m[0], mode);
       $('import-input').value = '';
-      showMsg($('import-msg'), existed ? `「${name}」已在清单里` : `已导入「${name}」`, true);
+      if (ok) showMsg($('import-msg'), existed ? `「${name}」已在清单里` : `已导入「${name}」`, true);
+      else showMsg($('import-msg'), `「${name}」没能记到清单：浏览器存储写入失败`);
       await loadList();
       highlight(m[0]);
     } catch (e) { showMsg($('import-msg'), e.message); }
@@ -868,10 +886,10 @@ export function manualCopy(text, what) {
           if (!confirm(`「${name}」换新 TOKEN 后，旧的订阅链接会立刻失效，要继续吗？`)) return;
           {
             const { token: next } = await api('POST', `/subs/${token}/rotate`);
-            saveTokens(getTokens().map((t) => (t === token ? next : t)));
+            const ok = saveTokens(getTokens().map((t) => (t === token ? next : t)));
             setMode(next, mode);
+            if (ensureRemembered(ok, next, mode)) toast('已换新 TOKEN，记得把新链接贴回客户端');
           }
-          toast('已换新 TOKEN，记得把新链接贴回客户端');
           return loadList();
         case 'delete':
           if (!confirm(`确定删除「${name}」？使用这个链接的客户端将无法再更新。`)) return;
@@ -898,6 +916,8 @@ export function manualCopy(text, what) {
   let statsByUrl = new Map();
   let lastPick = null;
   let dirty = false;
+  // 编辑器序号：打开或关闭编辑页就变，异步操作回来时用它判断还是不是原来那个
+  let editorSeq = 0;
   // AI 链式代理：每个机场勾作落地的节点（按原本的节点名称）
   let landingByUrl = new Map();
   let chainRegions = new Set();
@@ -1050,6 +1070,7 @@ export function manualCopy(text, what) {
   const matches = (node, q) => !q || node.name.toLowerCase().includes(q);
 
   function openEditor(record) {
+    editorSeq++;
     editingToken = record ? record.token : null;
     savedUrls = new Set(record ? record.sources.map((s) => s.url) : []);
     sourceByUrl = new Map();
@@ -1090,6 +1111,7 @@ export function manualCopy(text, what) {
   // 离开编辑页：有没保存的修改就先确认
   function confirmLeave() { return !dirty || confirm('有还没保存的修改，确定要离开吗？'); }
   function closeEditor() {
+    editorSeq++;
     editingToken = null;
     checkSeq++;
     dirty = false;
@@ -1324,12 +1346,14 @@ export function manualCopy(text, what) {
     renderChain();
   });
   $('chain-search').addEventListener('input', renderChain);
-  // 要保存的落地节点：读到节点的机场只留现在还有的节点名称，读不到的维持原样
+  // 节点清单不可信（没读到、抓取失败、到期屏蔽、开了节点留存，隔离中的节点不在清单里）时，已存的选择原样保留
+  const keepSaved = (src) => !src || src.error || src.blocked || src.retention;
+  // 要保存的落地节点：读到节点的机场只留现在还有的节点名称
   function landingFor(url) {
     const set = landingByUrl.get(url);
     if (!set?.size) return [];
     const src = sourceByUrl.get(url);
-    if (!src || src.error) return [...set];
+    if (keepSaved(src)) return [...set];
     const names = new Set(src.nodes.map((n) => n.name));
     return [...set].filter((n) => names.has(n));
   }
@@ -1438,8 +1462,7 @@ export function manualCopy(text, what) {
     const set = excludeByUrl.get(url);
     if (!set?.size) return [];
     const src = sourceByUrl.get(url);
-    // 开了节点留存的机场也原样保留：隔离中的节点不在清单里，连得上后还会回来
-    if (!src || src.error || src.retention) return [...set];
+    if (keepSaved(src)) return [...set];
     const names = new Set(src.nodes.map((n) => n.name));
     return [...set].filter((n) => names.has(n));
   }
@@ -1460,16 +1483,24 @@ export function manualCopy(text, what) {
     if (!name) { $('edit-name').focus(); return showMsg($('edit-msg'), '请填名称'); }
     if (!sources.length) return showMsg($('edit-msg'), '至少要填一个机场订阅链接');
     $('save-btn').disabled = true;
+    // 保存期间可能切到别的编辑器：发出请求前先记下是哪个、是不是新建
+    const seq = editorSeq;
+    const token = editingToken;
     try {
       const body = { name, prefixMode: getPrefixMode(), rateTag: $('rate-tag').checked, excludeRate: getExcludeRate(), aiChainGroups: [...chainRegions], sources };
-      const saved = editingToken ? await api('PUT', '/subs/' + editingToken, body) : await api('POST', '/subs', body);
-      if (!editingToken) addToken(saved.token);
-      toast(editingToken ? `已保存「${saved.name}」` : `已生成「${saved.name}」，复制链接到客户端就能用`);
-      dirty = false;
-      leaveEditor();
+      const saved = token ? await api('PUT', '/subs/' + token, body) : await api('POST', '/subs', body);
+      if (token || ensureRemembered(addToken(saved.token), saved.token)) {
+        toast(token ? `已保存「${saved.name}」` : `已生成「${saved.name}」，复制链接到客户端就能用`);
+      }
+      const same = seq === editorSeq;
+      if (same) { dirty = false; leaveEditor(); }
       await loadList();
-      highlight(saved.token);
-    } catch (e) { showMsg($('edit-msg'), e.message); }
+      if (same) highlight(saved.token);
+    } catch (e) {
+      // 原编辑器已经不在：写进 edit-msg 会串到别的编辑器或看不见
+      if (seq === editorSeq) showMsg($('edit-msg'), e.message);
+      else toast(`「${name}」：${e.message}`, 'err');
+    }
     finally { $('save-btn').disabled = false; }
   };
 
@@ -1486,7 +1517,9 @@ export function manualCopy(text, what) {
   let previewText = '';
   let previewName = '', previewType = '';
   const stat = (label, value) => `<div class="stat"><span>${label}</span><b>${escapeHtml(value)}</b></div>`;
+  let previewSeq = 0;
   async function preview(token, name, mode) {
+    const seq = ++previewSeq; // 过期的响应直接丢掉
     $('preview-title').textContent = `预览：${name}`;
     $('preview-info').innerHTML = `<p class="hint" style="margin-bottom:14px">${pill('pending', '抓取中')} 会即时抓取所有机场，可能要几秒…</p>`;
     $('preview').textContent = '';
@@ -1496,7 +1529,9 @@ export function manualCopy(text, what) {
     $('preview-dlg').showModal();
     try {
       const res = await fetch(subUrl(token, mode), { cache: 'no-store' });
-      previewText = await res.text();
+      const text = await res.text();
+      if (seq !== previewSeq) return;
+      previewText = text;
       previewType = res.headers.get('content-type') || 'text/plain';
       const ext = previewType.includes('json') ? 'json' : previewType.includes('yaml') ? 'yaml' : 'txt';
       previewName = (name || 'config') + '.' + ext;
@@ -1525,6 +1560,7 @@ export function manualCopy(text, what) {
       $('preview').textContent = previewText;
       renderStatus(previewText);
     } catch (e) {
+      if (seq !== previewSeq) return;
       $('preview-info').innerHTML = `<p class="msg err" style="margin:0 0 14px">抓取失败：${escapeHtml(e.message)}</p>`;
     }
   }

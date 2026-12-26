@@ -30,6 +30,9 @@ proxies:
   assert.equal(r.skipped, 1);
   assert.deepEqual(r.hosts, { 'node.example': '1.2.3.4' });
   assert.ok(r.dns['proxy-server-nameserver']);
+  // !<str> 标签与 << 合并键不能让整家机场消失
+  const tagged = parseSubscription('x: &b {type: ss, server: a.com, port: 1}\nproxies:\n  - {<<: *b, name: !<str> HK}\n');
+  assert.deepEqual(tagged.proxies, [{ type: 'ss', server: 'a.com', port: 1, name: 'HK' }]);
 });
 
 // 每种支持的协议一条，parseSubscription 与 parseUri 的测试共用
@@ -65,6 +68,11 @@ test('parseUri：ss / vmess / vless / trojan / hysteria2 的字段对应，ss �
   assert.equal(old.password, 'p');
   const obfs = parseUri('ss://' + b64('aes-128-gcm:p') + '@h.com:80/?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dx.com#n');
   assert.deepEqual(obfs['plugin-opts'], { mode: 'http', host: 'x.com' });
+  // 传输认错时节点照样输出、只是连不上
+  const upgrade = parseUri('vless://u@h.com:443?type=httpupgrade&path=%2Fp');
+  assert.equal(upgrade.network, 'ws');
+  assert.equal(upgrade['ws-opts']['v2ray-http-upgrade'], true);
+  assert.equal(parseUri('vless://u@h.com:443?type=kcp'), null);
 });
 
 test('合并：前缀、去重、dialer-proxy 改名、dns/hosts 合并', () => {
@@ -333,12 +341,15 @@ test(`Mihomo：分流组用 Bettbox 的测速网址，HuggingFace 不走 AI 组`
   assert.ok(hf !== -1 && hf < out.rules.indexOf('RULE-SET,ai,AI'));
 });
 
-test(`Mihomo：NovelAI 分流组的规则排在 AI 前面`, () => {
+test(`Mihomo：分流规则依序为 NovelAI、AI、Google`, () => {
   const out = runScript();
   const names = out['proxy-groups'].map((g) => g.name);
   assert.ok(names.includes(NOVELAI_GROUP));
   const novelai = out.rules.indexOf(`DOMAIN-SUFFIX,novelai.net,${NOVELAI_GROUP}`);
-  assert.ok(novelai !== -1 && novelai < out.rules.indexOf('RULE-SET,ai,AI'));
+  const ai = out.rules.indexOf('RULE-SET,ai,AI');
+  assert.ok(novelai !== -1 && novelai < ai);
+  // google 规则集含整个 google.com，排在前面会抢走 Gemini
+  assert.ok(ai < out.rules.indexOf('RULE-SET,google,Google'));
   assert.equal(out['proxy-groups'].find((g) => g.name === NOVELAI_GROUP).proxies[0], '默认代理');
 });
 

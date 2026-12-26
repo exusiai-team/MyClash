@@ -25,11 +25,13 @@ test('toShadowrocket：STATUS 行显示流量与到期日，不支持的节点�
   const { body, skipped } = toShadowrocket(
     [
       { name: 'wg', type: 'wireguard', server: 'a', port: 1 },
+      // 链接表达不了 VLESS Encryption：计入略过，不能导成连不上的节点
+      { name: 'enc', type: 'vless', server: 'a', port: 1, uuid: 'u', encryption: 'mlkem768x25519plus.native.0rtt.x' },
       { name: 'ss 01', type: 'ss', server: 'a.node', port: 8388, cipher: 'aes-128-gcm', password: 'pw' },
     ],
     'upload=1073741824; download=2147483648; total=107374182400; expire=2000000000',
   );
-  assert.equal(skipped, 1);
+  assert.equal(skipped, 2);
   assert.deepEqual(decode(body).split('\n'), [
     'STATUS=↑:1GB,↓:2GB,TOT:100GB💡Expires:2033-05-18',
     `ss://${Buffer.from('aes-128-gcm:pw').toString('base64url')}@a.node:8388#ss%2001`,

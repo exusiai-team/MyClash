@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import generateMihomo from '../src/renderers/mihomo/index.js';
+import generateMihomo, { generateMihomoResult } from '../src/renderers/mihomo/index.js';
 import { dumpYaml } from '../src/parse.js';
 import { NODE_FAKE_IP_FILTER } from '../src/renderers/mihomo/dns.js';
 
@@ -103,7 +103,20 @@ test('mihomo -t 通过，日志没有 warning / error / deprecated', { skip }, (
   try {
     const version = run(['-v'], dir).out.split('\n')[0].trim();
     const file = join(dir, 'config.yaml');
-    const config = generateMihomo(sample());
+    // 混进几个内核会拒收的节点（任一个都让整份配置解析失败）：应剔除计数，其余照常通过
+    const input = sample();
+    const at = { server: 'bad.example.invalid', port: 443 };
+    input.proxies.push(
+      { ...at, name: '🇭🇰 坏 类型', type: 'juicity', uuid: UUID, password: 'p' },
+      { ...at, name: '🇭🇰 坏 密钥', type: 'ss', cipher: '2022-blake3-aes-256-gcm', password: 'AAAAAAAAAAAAAAAAAAAAAA==' },
+      { ...at, name: '🇺🇸 坏 flow', type: 'vless', uuid: UUID, tls: true, flow: 'xtls-rprx-direct' },
+      { ...at, name: '🇺🇸 坏 short-id', type: 'vless', uuid: UUID, tls: true, 'reality-opts': { 'public-key': 'jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0', 'short-id': 'abc' } },
+      { ...at, name: '🇹🇼 坏 obfs', type: 'hysteria2', password: 'p', obfs: 'none' },
+      { name: '🇯🇵 坏 缺端口', type: 'trojan', server: 'bad.example.invalid', password: 'p' },
+    );
+    const { config, skipped } = generateMihomoResult(input);
+    assert.equal(skipped, 6);
+    assert.ok(!config.proxies.some((p) => p.name.includes('坏')));
     assert.ok(config.proxies.some((p) => p['dialer-proxy']), '样本要走到 AI 链式复制品');
     writeFileSync(file, dumpYaml(config));
     const r = run(['-t', '-d', dir, '-f', file], dir);

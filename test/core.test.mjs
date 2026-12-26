@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPlan } from '../src/core/planner.js';
 import { validatePlan, ruleTarget, ruleProviderRefs } from '../src/core/validate.js';
-import { AI_CHAIN_GROUPS_KEY, AI_CHAIN_KEY, BESTIP_KEY, IPV6_ENTRY_KEY } from '../src/core/meta.js';
+import { AI_CHAIN_GROUPS_KEY, AI_CHAIN_KEY, BESTIP_KEY, IPV6_ENTRY_KEY, SOURCE_KEY, SOURCES_KEY } from '../src/core/meta.js';
 import { generateMihomoResult } from '../src/renderers/mihomo/index.js';
 
 const ss = (name, server, extra = {}) => ({ name, type: 'ss', server, port: 1, cipher: 'aes-128-gcm', password: 'x', ...extra });
@@ -18,7 +18,7 @@ test('createPlan：返回 nodes / groups / rules / providers，形状符合约�
     ],
     [AI_CHAIN_GROUPS_KEY]: ['日本'],
   });
-  assert.deepEqual(Object.keys(plan).sort(), ['groups', 'nodes', 'providers', 'rules', 'sourceNodeCount']);
+  assert.deepEqual(Object.keys(plan).sort(), ['groups', 'nodes', 'providers', 'rules', 'sourceNodeCount', 'sources']);
 
   // 节点：原始 Mihomo 协议字段（含链式复制品），不带任何内部元数据
   for (const n of plan.nodes) {
@@ -95,14 +95,20 @@ test('sourceNodeCount：名称过滤、内置类型、去重后的订阅节点�
       ss('官网 https://x.com', 'site.example'),
       { name: 'DIRECT', type: 'direct' }, // 内置类型：去掉
       { name: 'rej', type: 'REJECT' },
-      ss('🇭🇰 香港 01', 'dup.example'), // 与第一个香港节点同名：去重
-      ss('香港 01', 'dup2.example'), // 补国旗后同名：去重
+      ss('香港 01', 'n1.example'), // 补国旗后同名、设置相同：去重
+      ss('🇭🇰 香港 01', 'dup.example'), // 同名但设置不同：编号保留
+      // dialer-proxy 链走不到终点：整条剔除，不改成直连
+      ss('🇭🇰 香港 断链', 'b1.example', { 'dialer-proxy': '不存在' }),
+      ss('🇭🇰 香港 断链下游', 'b2.example', { 'dialer-proxy': '🇭🇰 香港 断链' }),
+      ss('🇭🇰 香港 环', 'b3.example', { 'dialer-proxy': '🇭🇰 香港 环' }),
       ss('🇺🇸 美国 02', 'us2.example', { [AI_CHAIN_KEY]: true }),
     ],
     [AI_CHAIN_GROUPS_KEY]: ['台湾', '美国'],
   };
   const plan = createPlan(input);
-  assert.equal(plan.sourceNodeCount, 6);
+  assert.equal(plan.sourceNodeCount, 7);
+  assert.ok(plan.nodes.some((n) => n.name === '🇭🇰 香港 01 2' && n.server === 'dup.example'));
+  assert.ok(!plan.nodes.some((n) => /断链|环/.test(n.name)));
   const direct = plan.nodes.filter((n) => n.type === 'direct');
   const copies = plan.nodes.filter((n) => n['dialer-proxy'] === 'AI链式代理');
   assert.equal(direct.length, 5);
@@ -116,11 +122,22 @@ test('sourceNodeCount：名称过滤、内置类型、去重后的订阅节点�
   assert.equal(plain.nodes.length, BASE.length + 5);
 });
 
+test('createPlan：各机场只用自己的 hosts 改写节点，改写后 TLS 节点保留原域名作 SNI', () => {
+  const tj = (name, source) => ({ name, type: 'trojan', server: 'node.example', port: 443, password: 'x', [SOURCE_KEY]: source });
+  const plan = createPlan({
+    proxies: [tj('🇭🇰 甲', 0), tj('🇭🇰 乙', 1)],
+    hosts: { 'node.example': '10.0.0.1' },
+    [SOURCES_KEY]: [{ hosts: { 'node.example': '10.0.0.1' } }, {}],
+  });
+  const [a, b] = plan.nodes;
+  assert.deepEqual([a.server, a.sni, b.server, b.sni], ['10.0.0.1', 'node.example', 'node.example', undefined]);
+});
+
 test('generateMihomoResult：返回配置与订阅节点数，计数不进配置，不改输入', () => {
   const input = { proxies: [...BASE.map((p, i) => (i === 4 ? { ...p, [AI_CHAIN_KEY]: true } : p)), ss('剩余流量：1 GB', 'x.example')], [AI_CHAIN_GROUPS_KEY]: ['日本'] };
   const before = JSON.stringify(input);
   const result = generateMihomoResult(input);
-  assert.deepEqual(Object.keys(result).sort(), ['config', 'sourceNodeCount']);
+  assert.deepEqual(Object.keys(result).sort(), ['config', 'skipped', 'sourceNodeCount']);
   assert.equal(result.sourceNodeCount, 5);
   assert.ok(!JSON.stringify(result.config).includes('sourceNodeCount'));
   assert.equal(JSON.stringify(input), before);

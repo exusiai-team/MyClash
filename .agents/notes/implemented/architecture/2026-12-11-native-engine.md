@@ -31,7 +31,7 @@ Worker 的构建、节点名称判断与测试，都依赖 rules 分支上的可
 - **节点统计契约**：`X-MyClash-Source-Nodes`、`X-MyClash-Nodes`（取规划的 `sourceNodeCount`）、`X-MyClash-Skipped`、`X-MyClash-Filtered`。输出 0 个节点时返回 502，客户端保留上次的配置。
 - **规则发布**：
   - `.github/workflows/sync-rules.yml` 调用 `scripts/build-rules.mjs` 与 `scripts/verify-rules.mjs`，产出 `rules/sukka-reject.mrs`、`rules/sukka-reject-classical.txt`（路径不变）、`singbox/<规则源 ID>.srs` 与 `manifest.json`。
-  - 校验失败、条数突降或内容没变化都不推送；推送前把线上版本存到 `rules-previous`，`restore` 时两者对调。
+  - 校验失败、条数突降或内容没变化都不推送；线上版本与新快照一次原子推送到 `rules-previous` 与 `rules`，`restore` 时两者对调，并打 `rules-hold` 标签暂停定时发布（再 `restore` 或手动 `publish` 解除）。
   - 不执行任何远程 JS。旧的 `sync-scripts.yml`、`build-overrides.mjs`、`sync-scripts.mjs` 已删除。
 - **内核版本**：`config/engines.json` 记录生成配置所对照的版本，只有预发布版：`mihomo`（Prerelease-Alpha 提交号）、`singbox`；更早的内核不在支持范围内（见[只对照最新预发布内核](../feature/2026-12-13-drop-stable-kernel-compat.md)）。CI 构建 .mrs 用的正式版 mihomo 钉在 `scripts/rules/constants.mjs`。管理页只当「目标版本」展示，不算已在客户端验证。版本怎么钉见 [Mihomo 版本钉](../process/2026-12-12-mihomo-version-pin.md)；配置按这些版本的哪些新写法生成见[配置对齐最新预发布内核](../feature/2026-12-12-prerelease-kernel-config.md)。
 

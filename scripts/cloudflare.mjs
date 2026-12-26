@@ -10,7 +10,7 @@ export async function cf(path, init = {}) {
     ...init,
     headers: { Authorization: `Bearer ${TOKEN}`, ...init.headers },
   });
-  if (!res.ok) throw new Error(`Cloudflare API ${res.status}：${(await res.text()).slice(0, 300)}`);
+  if (!res.ok) throw Object.assign(new Error(`Cloudflare API ${res.status}：${(await res.text()).slice(0, 300)}`), { status: res.status });
   return res;
 }
 
@@ -25,7 +25,7 @@ export async function accountId() {
   return CLOUDFLARE_ACCOUNT_ID || only('/accounts', ' Cloudflare 账号（CLOUDFLARE_ACCOUNT_ID）');
 }
 
-/** 订阅 KV 的读写入口：{ accountId, records(), put(entries) } */
+/** 订阅 KV 的读写入口：{ accountId, records(), get(key), put(entries) } */
 export async function openKv() {
   const account = await accountId();
   const nsId =
@@ -47,14 +47,27 @@ export async function openKv() {
         keys.map(async (k) => ({ token: k.slice('sub:'.length), record: await (await cf(`${base}/values/${encodeURIComponent(k)}`)).json() })),
       );
     },
+    /** 读一个键的 JSON；键不存在给 null，其他错误抛出 */
+    async get(key) {
+      try {
+        return await (await cf(`${base}/values/${encodeURIComponent(key)}`)).json();
+      } catch (err) {
+        if (err.status === 404) return null;
+        throw err;
+      }
+    },
     /** 一次写多个键：[{ key, value, expiration_ttl }] */
     async put(entries) {
       if (!entries.length) return;
-      await cf(`${base}/bulk`, {
+      const res = await cf(`${base}/bulk`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(entries),
       });
+      // HTTP 200 也可能有键没写进去；键名带 TOKEN，只报数量
+      const { success, result } = await res.json();
+      const failed = result?.unsuccessful_keys?.length ?? 0;
+      if (success === false || failed) throw new Error(`KV 写入失败：${failed} / ${entries.length} 个键没写进去`);
     },
   };
 }
