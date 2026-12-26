@@ -58,7 +58,7 @@ fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。�
 
 | 订阅链接 | 输出 | 适用 |
 | --- | --- | --- |
-| `/sub/<TOKEN>?format=mihomo` | Mihomo YAML 完整配置（分组、规则、DNS、TUN；写法只对照 `config/engines.json` 的 Mihomo Prerelease-Alpha，不兼顾正式版内核：客户端请用 Prerelease-Alpha 内核，正式版内核不再测试、不保证能用） | Clash Verge Rev、Mihomo Party、FlClash、Bettbox 等；分流组：Google、NovelAI、AI、Apple、AdBlock |
+| `/sub/<TOKEN>?format=mihomo` | Mihomo YAML 完整配置（分组、规则、DNS、TUN；写法只对照 `config/engines.json` 的 Mihomo Prerelease-Alpha，不兼顾正式版内核：客户端请用 Prerelease-Alpha 内核，正式版内核不再测试、不保证能用） | Clash Verge Rev、Mihomo Party、FlClash、Bettbox 等；分流组：NovelAI、AI、Google、Apple、AdBlock |
 | `/sub/<TOKEN>?format=singbox` | sing-box JSON 完整配置（只对照 `config/engines.json` 的 sing-box 预发布版，不兼顾更早的内核：正式版 1.14.x 遇到带 `fingerprint` 的节点会整份 FATAL，见 [docs/singbox.md](docs/singbox.md)） | sing-box 官方客户端（SFA / SFI / SFM）；转换规则与限制见 [docs/singbox.md](docs/singbox.md) |
 | `/sub/<TOKEN>?format=shadowrocket` | 小火箭的 base64 节点链接 | iPhone 小火箭，分流另导入 `/shadowrocket.conf`，见下方「iPhone：小火箭」 |
 | `/sub/<TOKEN>?format=raw` | 只合并节点的 YAML（原本的样子） | 想在客户端自己加脚本覆写（`/script.js`）时用；best-ip 每天来拿的节点也是这份 |
@@ -79,6 +79,7 @@ fork 后请把 `wrangler.jsonc` 的 `vars.GITHUB_REPO` 改成自己的仓库。�
 - 用 [bett-rules](https://github.com/appshubcc/bett-rules) 的 `huggingface` 规则集把 HuggingFace 从「AI」组分出来，改走「默认代理」
 - 去掉原版的「Telegram」「Steam」分流组，这些流量按其余规则走（一般是「默认代理」）；不再提供全量版
 - 新增「NovelAI」分流组，排在「AI」前面：bett-rules 没有单独的 novelai 规则集，从「AI」组用的 `category-ai-!cn.list` 挑出 NovelAI 的域名（目前是 `+.novelai.net`）写成规则（`src/policies/services.js`）
+- 「Google」排在「AI」后面（原版在前面）：google 规则集含整个 `google.com`、`googleapis.com`，排前面会抢走 Gemini、AI Studio、NotebookLM，这些就到不了「AI」组
 - 「AI」组默认选「台湾」（原版为「美国」），订阅里没有台湾节点时选「美国」，都没有才由客户端退回第一项
 - 分流组都加上「直连」选项（原版只有 Apple、Steam 等少数几个），AdBlock 除外
 - AI 链式代理：Worker 传入的节点与整组各复制一份，经新增的「AI链式代理」组中转，原节点不动，见下方「AI 链式代理」

@@ -1,6 +1,6 @@
 // 分流组与固定组的名称、成员顺序。
 // 分流组来自 AIsouler/MyClash 的 Script.js（MIT License, Copyright (c) 2026 AIsouler），按本仓库精简版的取舍：
-// 有 Google、NovelAI、AI、Apple、AdBlock；没有 Telegram、Steam（这些流量走其余规则，一般是「默认代理」）
+// 有 NovelAI、AI、Google、Apple、AdBlock；没有 Telegram、Steam（这些流量走其余规则，一般是「默认代理」）
 import { ICON_BASE_URL, LOCAL_ICON_BASE_URL } from './regions.js';
 import { TEST_URLS } from './testing.js';
 
@@ -43,15 +43,6 @@ export const DIRECT_DEFAULT_IP_VERSION = 'ipv6-prefer';
  */
 export const SERVICES = [
   {
-    id: 'google',
-    name: 'Google',
-    testUrl: TEST_URLS.Google,
-    icon: `${ICON_BASE_URL}Google.svg`,
-    providers: ['google', 'google_ip'],
-    rules: ['RULE-SET,google,Google'],
-    ipRules: ['RULE-SET,google_ip,Google'],
-  },
-  {
     id: 'novelai',
     name: 'NovelAI',
     testUrl: TEST_URLS.NovelAI,
@@ -74,6 +65,16 @@ export const SERVICES = [
       'DOMAIN-SUFFIX,intercom.io,AI',
       'DOMAIN-SUFFIX,intercomcdn.com,AI',
     ],
+  },
+  {
+    // 排在「AI」后面：google 规则集含整个 google.com、googleapis.com，排前面会抢走 Gemini、AI Studio、NotebookLM
+    id: 'google',
+    name: 'Google',
+    testUrl: TEST_URLS.Google,
+    icon: `${ICON_BASE_URL}Google.svg`,
+    providers: ['google', 'google_ip'],
+    rules: ['RULE-SET,google,Google'],
+    ipRules: ['RULE-SET,google_ip,Google'],
   },
   {
     id: 'apple',

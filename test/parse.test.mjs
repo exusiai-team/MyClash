@@ -341,12 +341,15 @@ test(`Mihomo：分流组用 Bettbox 的测速网址，HuggingFace 不走 AI 组`
   assert.ok(hf !== -1 && hf < out.rules.indexOf('RULE-SET,ai,AI'));
 });
 
-test(`Mihomo：NovelAI 分流组的规则排在 AI 前面`, () => {
+test(`Mihomo：分流规则依序为 NovelAI、AI、Google`, () => {
   const out = runScript();
   const names = out['proxy-groups'].map((g) => g.name);
   assert.ok(names.includes(NOVELAI_GROUP));
   const novelai = out.rules.indexOf(`DOMAIN-SUFFIX,novelai.net,${NOVELAI_GROUP}`);
-  assert.ok(novelai !== -1 && novelai < out.rules.indexOf('RULE-SET,ai,AI'));
+  const ai = out.rules.indexOf('RULE-SET,ai,AI');
+  assert.ok(novelai !== -1 && novelai < ai);
+  // google 规则集含整个 google.com，排在前面会抢走 Gemini
+  assert.ok(ai < out.rules.indexOf('RULE-SET,google,Google'));
   assert.equal(out['proxy-groups'].find((g) => g.name === NOVELAI_GROUP).proxies[0], '默认代理');
 });
 

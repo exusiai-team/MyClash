@@ -72,6 +72,7 @@
 | Apple 组 | 只有全量版有 | 也有 | `addAppleGroup` |
 | Telegram、Steam 组 | 有 | 去掉，流量按其余规则走 | `removeGroups` |
 | NovelAI 组 | 在「AI」组里（category-ai-!cn） | 新增「NovelAI」分流组，排在「AI」前面；域名取自 bett-rules 的 `category-ai-!cn.list`（bett-rules 没有单独的 novelai 规则集），图标 `public/icons/NovelAI.svg` | `addNovelAiGroup` |
+| Google 与 AI 的先后 | Google 在前，Gemini、AI Studio、NotebookLM 等被 google 规则集抢走 | AI 在前，这些走「AI」；小火箭原本就是这个顺序 | — |
 | IPv6 节点组 | 无 | 只看入口：收本机能用 IPv6 连上（server 是 IPv6 地址，或每天从各运营商视角查到域名都有 IPv6 地址）的节点，落地有没有 IPv6 不管；组里的节点设 `ip-version: ipv6`（只用 IPv6 连）。附自动选择组，图标 `public/icons/IPv6.svg` | `addIpv6Group` |
 | 默认选自动选择 | 地区组默认选第一个节点，默认代理默认选第一个地区 | 地区组默认「<地区>-自动选择」，默认代理默认全局「自动选择」 | `defaultToAuto` |
 | 固定组的选项 | 「默认代理」没有「直连」，「漏网之鱼」没有手动 / 自动选择 | 「默认代理」末尾加「直连」，「漏网之鱼」加「手动选择」「自动选择」；默认选择不变（sing-box 相同，小火箭原本就有） | `planGroups` |
@@ -210,7 +211,7 @@ Sukka 也拦部分 AI 与 Google 的遥测域名（如 `statsig.anthropic.com`�
 4. `geolocation-cn`、`games_cn`、`games_download_cn`、`synology`、`nvidia_cn`、`apple_cn`、`microsoft_cn` 与几个固定域名 → 直连（上游）
 5. 屏蔽代理 QUIC：非国内目标的 UDP 443 → REJECT（上游规则，默认关闭，本仓库打开）
 6. `huggingface` → 默认代理（本仓库）
-7. 各分流组域名规则（上游）
+7. 各分流组域名规则，依序为 NovelAI、AI、Google、Apple（上游；本仓库把 Google 移到 AI 后面）
 8. `geolocation-!cn` → 默认代理（上游）
 9. `cn` → 直连（本仓库）
 10. `cn_ip`、`private_ip` → 直连（上游）
