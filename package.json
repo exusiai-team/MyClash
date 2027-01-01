@@ -18,11 +18,11 @@
     "check": "pnpm test && pnpm run verify:worker"
   },
   "dependencies": {
-    "js-yaml": "^5.6.1"
+    "js-yaml": "^5.6.2"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
-    "wrangler": "^4.176.0"
+    "wrangler": "^4.177.0"
   },
   "packageManager": "pnpm@12.29.0"
 }
