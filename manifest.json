@@ -1,0 +1,609 @@
+{
+  "schema": 1,
+  "tools": {
+    "mihomo": "v1.19.34",
+    "sing-box": "1.15.0-beta.1"
+  },
+  "totals": {
+    "files": 44,
+    "providers": 22,
+    "rules": 642390
+  },
+  "files": {
+    "rules/ai.mrs": {
+      "bytes": 2691,
+      "sha256": "0d09be9d0a71a2a1186a5c30c98c05c7b255515ec0b1e9fb01ffd0b2a7416c9d",
+      "count": 257,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "ai",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/category-ai-!cn.mrs"
+      ]
+    },
+    "rules/apple.mrs": {
+      "bytes": 16642,
+      "sha256": "a1bdf103dc3a3dd08ba6be6e0085ffefba13e7e4bab8fd4c1d846e6841103054",
+      "count": 1673,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "apple",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/apple.mrs"
+      ]
+    },
+    "rules/apple_cn.mrs": {
+      "bytes": 2444,
+      "sha256": "7f343ad3b8ec3dc3006510d5bfd5fe4a4203ac18b15554b55e6a51c47d9b53d3",
+      "count": 305,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "apple_cn",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/apple@cn.mrs"
+      ]
+    },
+    "rules/apple_ip.mrs": {
+      "bytes": 255,
+      "sha256": "b3823c4f52b6794ce35a2cc9fa07155722f743109b9061cc5ab7a9157714a297",
+      "count": 36,
+      "behavior": "ipcidr",
+      "format": "mrs",
+      "provider": "apple_ip",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geoip/apple.mrs"
+      ]
+    },
+    "rules/cn.mrs": {
+      "bytes": 505601,
+      "sha256": "edc49ca98c5a181f5d3b9a535f4ba1881d2adcc5b44631140309e2b506c6b831",
+      "count": 106040,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "cn",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/cn.mrs"
+      ]
+    },
+    "rules/cn_ip.mrs": {
+      "bytes": 42828,
+      "sha256": "0a50b6b6288895aceb7bb856c249aa8ef6ad488fbcc385786d77b9c500ed8342",
+      "count": 9385,
+      "behavior": "ipcidr",
+      "format": "mrs",
+      "provider": "cn_ip",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geoip/cn.mrs"
+      ]
+    },
+    "rules/douyin.mrs": {
+      "bytes": 707,
+      "sha256": "6b226d6f237ade66549c9b2b613a238ba62bf1f1857f2804f4297d19418be222",
+      "count": 71,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "douyin",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/douyin.mrs"
+      ]
+    },
+    "rules/fakeip_filter.mrs": {
+      "bytes": 1071,
+      "sha256": "9c208ea60b8cc13ef79867ed5010f9ebebd0505bc97e3cd983283ace9c583179",
+      "count": 121,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "fakeip_filter",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/fakeip-filter.mrs"
+      ]
+    },
+    "rules/games_cn.mrs": {
+      "bytes": 576,
+      "sha256": "e10b24b3cb9787b05b46166da096dd14efd4a03f1efdb023b36e64b04722841c",
+      "count": 38,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "games_cn",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/category-games@cn.mrs"
+      ]
+    },
+    "rules/games_download_cn.mrs": {
+      "bytes": 446,
+      "sha256": "92408fffe5c6d65da2a95011aefeea72a3840add89e050d5cf8c324b29114c21",
+      "count": 24,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "games_download_cn",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/category-game-platforms-download@cn.mrs"
+      ]
+    },
+    "rules/geolocation-!cn.mrs": {
+      "bytes": 228007,
+      "sha256": "acfb726b874c39145fbfbdfa0f865576247426abb4beeca68463340c8b591626",
+      "count": 35187,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "geolocation-!cn",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/geolocation-!cn.mrs"
+      ]
+    },
+    "rules/geolocation-cn.mrs": {
+      "bytes": 54211,
+      "sha256": "8ee7ecaa60e1cf2dd5c589f91dfcf9cb65d6d1045a1fcbda548f55e6acf6fcb0",
+      "count": 8359,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "geolocation-cn",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/geolocation-cn.mrs"
+      ]
+    },
+    "rules/google.mrs": {
+      "bytes": 9434,
+      "sha256": "654603a46cc55e28504442f099e42e07e96df7454b769fa5c5904f4c9ad649de",
+      "count": 1096,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "google",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/google.mrs"
+      ]
+    },
+    "rules/google_ip.mrs": {
+      "bytes": 5213,
+      "sha256": "671bd53c67b0245339ceeee4e655b0b2bce79e3f425a9636f55959920a914d44",
+      "count": 1019,
+      "behavior": "ipcidr",
+      "format": "mrs",
+      "provider": "google_ip",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geoip/google.mrs"
+      ]
+    },
+    "rules/huggingface.mrs": {
+      "bytes": 83,
+      "sha256": "e8928906c437fc3a53b23e7fd7185445fa832eb9f13526c924f771de61ae6e0d",
+      "count": 3,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "huggingface",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/huggingface.mrs"
+      ]
+    },
+    "rules/microsoft_cn.mrs": {
+      "bytes": 1983,
+      "sha256": "ba61438136448454859e2eda5e1c0500a2415e6f794c4b0cdc35d2353b0bc009",
+      "count": 189,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "microsoft_cn",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/microsoft@cn.mrs"
+      ]
+    },
+    "rules/nvidia_cn.mrs": {
+      "bytes": 114,
+      "sha256": "2b2c93733c4d047e3280fc8063a4ab836fa563f3c3832080fb073e1243037c39",
+      "count": 4,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "nvidia_cn",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/nvidia@cn.mrs"
+      ]
+    },
+    "rules/private.mrs": {
+      "bytes": 781,
+      "sha256": "df452ab1bfb572f366f00001fa4525f16f137dc670aed2c60af0100dc397d3ec",
+      "count": 132,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "private",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/private.mrs"
+      ]
+    },
+    "rules/private_ip.mrs": {
+      "bytes": 176,
+      "sha256": "76bcc1ebe5c84aa54362441d924cf7396ddb279d2261d79034235e5ae68fd3e4",
+      "count": 18,
+      "behavior": "ipcidr",
+      "format": "mrs",
+      "provider": "private_ip",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geoip/private.mrs"
+      ]
+    },
+    "rules/sukka-reject-classical.txt": {
+      "bytes": 7633,
+      "sha256": "11e2b4de15189c73acaa1de035f5e7d13b7a77cc723b88f9826869266f25f397",
+      "count": 226,
+      "behavior": "classical",
+      "format": "text",
+      "sources": [
+        "https://ruleset.skk.moe/Clash/non_ip/reject.txt",
+        "https://ruleset.skk.moe/Clash/non_ip/reject-no-drop.txt"
+      ]
+    },
+    "rules/sukka-reject.mrs": {
+      "bytes": 1583093,
+      "sha256": "d202fa86992384f5da2a09c57fa7e98b1b11fff1ab002b28af657c92e01f3f8a",
+      "count": 156992,
+      "behavior": "domain",
+      "format": "mrs",
+      "sources": [
+        "https://ruleset.skk.moe/Clash/domainset/reject.txt",
+        "https://ruleset.skk.moe/Clash/non_ip/reject.txt",
+        "https://ruleset.skk.moe/Clash/non_ip/reject-no-drop.txt"
+      ]
+    },
+    "rules/synology.mrs": {
+      "bytes": 283,
+      "sha256": "c53985c37ae157979388821ed0372797638dafbd4256f4db3f4c0c3d9dfa0890",
+      "count": 20,
+      "behavior": "domain",
+      "format": "mrs",
+      "provider": "synology",
+      "sources": [
+        "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/synology.mrs"
+      ]
+    },
+    "singbox/ai.srs": {
+      "bytes": 2417,
+      "sha256": "17810e744c558e3fadae38d631c4664e17fcee9fd01143bc11df462a74a630d1",
+      "count": 257,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "ai"
+    },
+    "singbox/apple.srs": {
+      "bytes": 14694,
+      "sha256": "ddd22787a0415efdb7159ca50bf45ca7361c0238bdd4ee79617802bd8179a050",
+      "count": 1673,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "apple"
+    },
+    "singbox/apple_cn.srs": {
+      "bytes": 2317,
+      "sha256": "b793c8422b8e3bf2d06f79815a470de64c9b99df0b2dc6adce856f56410ace9d",
+      "count": 305,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "apple_cn"
+    },
+    "singbox/apple_ip.srs": {
+      "bytes": 234,
+      "sha256": "78a1c7d3482b5f57ab68b131177f3dcd956be9adc2cdca1cc1fc6d9f9c0543f3",
+      "count": 36,
+      "behavior": "ipcidr",
+      "format": "srs",
+      "provider": "apple_ip"
+    },
+    "singbox/cn.srs": {
+      "bytes": 410081,
+      "sha256": "233f44aa9bf260b1ad11b71b8a723720063f1773b65ac257940c518e4979c9a6",
+      "count": 106040,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "cn"
+    },
+    "singbox/cn_ip.srs": {
+      "bytes": 42469,
+      "sha256": "7f07cc9a04cf611e334a28a486be4594a4c19a1f3882c95a5e073f7bb52924b9",
+      "count": 9385,
+      "behavior": "ipcidr",
+      "format": "srs",
+      "provider": "cn_ip"
+    },
+    "singbox/douyin.srs": {
+      "bytes": 619,
+      "sha256": "23f80772f33b9715d9cf30f164462ab2d8d7097f602e90b12fa99312fd9c3bec",
+      "count": 71,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "douyin"
+    },
+    "singbox/fakeip_filter.srs": {
+      "bytes": 1116,
+      "sha256": "20106a0e8214add31fc657a02fb6da6ef41e3e88b83c9e0621c7e1d0c836788c",
+      "count": 121,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "fakeip_filter"
+    },
+    "singbox/games_cn.srs": {
+      "bytes": 513,
+      "sha256": "38403b2ee2d5094731fa063d7bf8d25be74836393fe6b796cc93352566412b23",
+      "count": 38,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "games_cn"
+    },
+    "singbox/games_download_cn.srs": {
+      "bytes": 428,
+      "sha256": "34c9f9aa7ede17655d88dbb14ac1b737457e308bbcf0dc5ea0ef45455ef1186c",
+      "count": 24,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "games_download_cn"
+    },
+    "singbox/geolocation-!cn.srs": {
+      "bytes": 188027,
+      "sha256": "15229619ee3875e1367aa70946ba962591bf86bd4a4b1e86eabbe4bb9f7bcd16",
+      "count": 35187,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "geolocation-!cn"
+    },
+    "singbox/geolocation-cn.srs": {
+      "bytes": 44697,
+      "sha256": "066805d9cecdc0d8018783a8bf66c91c0eee3c88797b5b9c30ec29e572100840",
+      "count": 8359,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "geolocation-cn"
+    },
+    "singbox/google.srs": {
+      "bytes": 8286,
+      "sha256": "845081b1f71bdacfa46182f83252c55bf16a850338a6090c4365b0a342ce6ee0",
+      "count": 1096,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "google"
+    },
+    "singbox/google_ip.srs": {
+      "bytes": 4743,
+      "sha256": "79d362073ede9151f98678501bf3d705f7115fd8c7075176a7662ba0536605ad",
+      "count": 1019,
+      "behavior": "ipcidr",
+      "format": "srs",
+      "provider": "google_ip"
+    },
+    "singbox/huggingface.srs": {
+      "bytes": 66,
+      "sha256": "d36a543c925af874f6d220b3103dfe393c412b68c2e759454db76d713a88a42b",
+      "count": 3,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "huggingface"
+    },
+    "singbox/microsoft_cn.srs": {
+      "bytes": 1766,
+      "sha256": "6ae9a764342d96d577f56f1e2217286f5e2acef7e9bab830b73e0c5c9c79e49a",
+      "count": 189,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "microsoft_cn"
+    },
+    "singbox/nvidia_cn.srs": {
+      "bytes": 95,
+      "sha256": "b51644729b23947c14f68ce1fc79f7dcd419403fce81b87ea6d59065231782c6",
+      "count": 4,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "nvidia_cn"
+    },
+    "singbox/private.srs": {
+      "bytes": 683,
+      "sha256": "5c055c47c50f7b8e2a1437a3b4823194c3d53244825ad240af09ad4730195f5b",
+      "count": 132,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "private"
+    },
+    "singbox/private_ip.srs": {
+      "bytes": 151,
+      "sha256": "c53eeef98979266b6920cef24bd34c12540c5433cc9d93566d2b6e4d07a84be7",
+      "count": 18,
+      "behavior": "ipcidr",
+      "format": "srs",
+      "provider": "private_ip"
+    },
+    "singbox/sukka-reject-classical.srs": {
+      "bytes": 1767,
+      "sha256": "e4df831c16c13439a77429f59aa1f736e33a675e78f56caf8ca05bd1db3557ff",
+      "count": 226,
+      "behavior": "classical",
+      "format": "srs",
+      "provider": "sukka-reject-classical"
+    },
+    "singbox/sukka-reject.srs": {
+      "bytes": 1432867,
+      "sha256": "a0a7ebf2a824492f55cc9c063609be5b648bb97ce80894263990588f17361bc2",
+      "count": 156992,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "sukka-reject"
+    },
+    "singbox/synology.srs": {
+      "bytes": 252,
+      "sha256": "03646512efc034618e1db5e3949c17373cc666118b8e5d25f2524182ab17082c",
+      "count": 20,
+      "behavior": "domain",
+      "format": "srs",
+      "provider": "synology"
+    }
+  },
+  "providers": {
+    "ai": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/category-ai-!cn.mrs",
+      "sourceLines": 257,
+      "singbox": "singbox/ai.srs",
+      "mihomo": "rules/ai.mrs"
+    },
+    "apple": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/apple.mrs",
+      "sourceLines": 1673,
+      "singbox": "singbox/apple.srs",
+      "mihomo": "rules/apple.mrs"
+    },
+    "apple_cn": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/apple@cn.mrs",
+      "sourceLines": 305,
+      "singbox": "singbox/apple_cn.srs",
+      "mihomo": "rules/apple_cn.mrs"
+    },
+    "apple_ip": {
+      "behavior": "ipcidr",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geoip/apple.mrs",
+      "sourceLines": 36,
+      "singbox": "singbox/apple_ip.srs",
+      "mihomo": "rules/apple_ip.mrs"
+    },
+    "cn": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/cn.mrs",
+      "sourceLines": 106040,
+      "singbox": "singbox/cn.srs",
+      "mihomo": "rules/cn.mrs"
+    },
+    "cn_ip": {
+      "behavior": "ipcidr",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geoip/cn.mrs",
+      "sourceLines": 9385,
+      "singbox": "singbox/cn_ip.srs",
+      "mihomo": "rules/cn_ip.mrs"
+    },
+    "douyin": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/douyin.mrs",
+      "sourceLines": 71,
+      "singbox": "singbox/douyin.srs",
+      "mihomo": "rules/douyin.mrs"
+    },
+    "fakeip_filter": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/fakeip-filter.mrs",
+      "sourceLines": 121,
+      "singbox": "singbox/fakeip_filter.srs",
+      "mihomo": "rules/fakeip_filter.mrs"
+    },
+    "games_cn": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/category-games@cn.mrs",
+      "sourceLines": 38,
+      "singbox": "singbox/games_cn.srs",
+      "mihomo": "rules/games_cn.mrs"
+    },
+    "games_download_cn": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/category-game-platforms-download@cn.mrs",
+      "sourceLines": 24,
+      "singbox": "singbox/games_download_cn.srs",
+      "mihomo": "rules/games_download_cn.mrs"
+    },
+    "geolocation-!cn": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/geolocation-!cn.mrs",
+      "sourceLines": 35187,
+      "singbox": "singbox/geolocation-!cn.srs",
+      "mihomo": "rules/geolocation-!cn.mrs"
+    },
+    "geolocation-cn": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/geolocation-cn.mrs",
+      "sourceLines": 8359,
+      "singbox": "singbox/geolocation-cn.srs",
+      "mihomo": "rules/geolocation-cn.mrs"
+    },
+    "google": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/google.mrs",
+      "sourceLines": 1096,
+      "singbox": "singbox/google.srs",
+      "mihomo": "rules/google.mrs"
+    },
+    "google_ip": {
+      "behavior": "ipcidr",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geoip/google.mrs",
+      "sourceLines": 1019,
+      "singbox": "singbox/google_ip.srs",
+      "mihomo": "rules/google_ip.mrs"
+    },
+    "huggingface": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/huggingface.mrs",
+      "sourceLines": 3,
+      "singbox": "singbox/huggingface.srs",
+      "mihomo": "rules/huggingface.mrs"
+    },
+    "microsoft_cn": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/microsoft@cn.mrs",
+      "sourceLines": 189,
+      "singbox": "singbox/microsoft_cn.srs",
+      "mihomo": "rules/microsoft_cn.mrs"
+    },
+    "nvidia_cn": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/nvidia@cn.mrs",
+      "sourceLines": 4,
+      "singbox": "singbox/nvidia_cn.srs",
+      "mihomo": "rules/nvidia_cn.mrs"
+    },
+    "private": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/private.mrs",
+      "sourceLines": 132,
+      "singbox": "singbox/private.srs",
+      "mihomo": "rules/private.mrs"
+    },
+    "private_ip": {
+      "behavior": "ipcidr",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geoip/private.mrs",
+      "sourceLines": 18,
+      "singbox": "singbox/private_ip.srs",
+      "mihomo": "rules/private_ip.mrs"
+    },
+    "sukka-reject": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://cdn.jsdmirror.com/gh/exusiai-team/MyClash@rules/rules/sukka-reject.mrs",
+      "sourceLines": 156992,
+      "singbox": "singbox/sukka-reject.srs"
+    },
+    "sukka-reject-classical": {
+      "behavior": "classical",
+      "format": "text",
+      "url": "https://cdn.jsdmirror.com/gh/exusiai-team/MyClash@rules/rules/sukka-reject-classical.txt",
+      "sourceLines": 226,
+      "singbox": "singbox/sukka-reject-classical.srs"
+    },
+    "synology": {
+      "behavior": "domain",
+      "format": "mrs",
+      "url": "https://fastly.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/geosite/synology.mrs",
+      "sourceLines": 20,
+      "singbox": "singbox/synology.srs",
+      "mihomo": "rules/synology.mrs"
+    }
+  }
+}
